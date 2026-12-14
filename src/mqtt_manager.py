@@ -6,11 +6,26 @@ Includes auto-discovery and clean data publishing
 
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any, Dict
 
 import paho.mqtt.client as mqtt
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Sensor:
+    """Home Assistant discovery metadata for one measurement."""
+
+    key: str
+    name: str
+    unit: str
+    device_class: str | None = None
+    icon: str | None = None
+    availability: str | None = None
+    diagnostic: bool = False
+    id_suffix: str | None = None
 
 
 class MQTTManager:
@@ -63,257 +78,67 @@ class MQTTManager:
         if reason_code.is_failure:
             logger.warning("MQTT disconnected: %s, retrying", reason_code)
 
-    def _send_discovery(self):
-        """Send Home Assistant MQTT discovery messages"""
-        logger.info("Sending Home Assistant discovery messages...")
+    def _sensors(self):
+        """Declare sensors in the original discovery order."""
+        scd = self.scd41_availability if self.scd41_enabled else None
+        if scd:
+            yield Sensor("co2", "CO2", "ppm", "carbon_dioxide", "mdi:molecule-co2", availability=scd)
 
-        device = {
-            "identifiers": [self.device_info.get('identifier', 'airsensor_01')],
-            "name": self.device_info.get('name', 'Air Quality Sensor'),
-            "manufacturer": self.device_info.get('manufacturer', 'artyzan.net'),
-            }
+        yield Sensor("temperature", "Temperature", "°C", "temperature", availability=scd)
+        yield Sensor("humidity", "Humidity", "%", "humidity", availability=scd)
+        if scd:
+            # The existing unique ID uses "temp", but its state topic uses "temperature".
+            yield Sensor("temperature_diagnostic", "Temperature (BME280)", "°C", "temperature",
+                         diagnostic=True, id_suffix="temp_diagnostic")
+            yield Sensor("humidity_diagnostic", "Humidity (BME280)", "%", "humidity", diagnostic=True)
 
-        sensors = []
-
-        # SCD41 CO2 sensor (only if enabled)
-        if self.scd41_enabled:
-            sensors.append({
-                "name": "CO2",
-                "unique_id": "airsensor_co2",
-                "state_topic": f"{self.base_topic}/co2",
-                "unit_of_measurement": "ppm",
-                "device_class": "carbon_dioxide",
-                "state_class": "measurement",
-                "icon": "mdi:molecule-co2",
-                "availability": [
-                    {"topic": self.availability_topic, "payload_available": "online", "payload_not_available": "offline"},
-                    {"topic": self.scd41_availability, "payload_available": "online", "payload_not_available": "offline"}
-                ],
-                "availability_mode": "all"
-            })
-
-        # Temperature and Humidity - based on mode
-        if not self.scd41_enabled:
-            # Only BME280 temperature and humidity - use device-level availability
-            sensors.extend([
-                {
-                    "name": "Temperature",
-                    "unique_id": "airsensor_temperature",
-                    "state_topic": f"{self.base_topic}/temperature",
-                    "unit_of_measurement": "°C",
-                    "device_class": "temperature",
-                    "state_class": "measurement",
-                    "availability": {
-                        "topic": self.availability_topic,
-                        "payload_available": "online",
-                        "payload_not_available": "offline"
-                    }
-                },
-                {
-                    "name": "Humidity",
-                    "unique_id": "airsensor_humidity",
-                    "state_topic": f"{self.base_topic}/humidity",
-                    "unit_of_measurement": "%",
-                    "device_class": "humidity",
-                    "state_class": "measurement",
-                    "availability": {
-                        "topic": self.availability_topic,
-                        "payload_available": "online",
-                        "payload_not_available": "offline"
-                    }
-                }
-            ])
-
-        else:
-            # SCD41 is enabled, use as primary, BME280 as diagnostic
-            sensors.extend([
-                {
-                    "name": "Temperature",
-                    "unique_id": "airsensor_temperature",
-                    "state_topic": f"{self.base_topic}/temperature",
-                    "unit_of_measurement": "°C",
-                    "device_class": "temperature",
-                    "state_class": "measurement",
-                    "availability": [
-                        {"topic": self.availability_topic, "payload_available": "online", "payload_not_available": "offline"},
-                        {"topic": self.scd41_availability, "payload_available": "online", "payload_not_available": "offline"}
-                    ],
-                    "availability_mode": "all"
-                },
-                {
-                    "name": "Humidity",
-                    "unique_id": "airsensor_humidity",
-                    "state_topic": f"{self.base_topic}/humidity",
-                    "unit_of_measurement": "%",
-                    "device_class": "humidity",
-                    "state_class": "measurement",
-                    "availability": [
-                        {"topic": self.availability_topic, "payload_available": "online", "payload_not_available": "offline"},
-                        {"topic": self.scd41_availability, "payload_available": "online", "payload_not_available": "offline"}
-                    ],
-                    "availability_mode": "all"
-                },
-                {
-                    "name": "Temperature (BME280)",
-                    "unique_id": "airsensor_temp_diagnostic",
-                    "state_topic": f"{self.base_topic}/temperature_diagnostic",
-                    "unit_of_measurement": "°C",
-                    "device_class": "temperature",
-                    "state_class": "measurement",
-                    "entity_category": "diagnostic",
-                    "availability": {
-                        "topic": self.availability_topic,
-                        "payload_available": "online",
-                        "payload_not_available": "offline"
-                    }
-                },
-                {
-                    "name": "Humidity (BME280)",
-                    "unique_id": "airsensor_humidity_diagnostic",
-                    "state_topic": f"{self.base_topic}/humidity_diagnostic",
-                    "unit_of_measurement": "%",
-                    "device_class": "humidity",
-                    "state_class": "measurement",
-                    "entity_category": "diagnostic",
-                    "availability": {
-                        "topic": self.availability_topic,
-                        "payload_available": "online",
-                        "payload_not_available": "offline"
-                    }
-                }
-            ])
-
-        # Pressure (always from Enviro+) - device-level availability only
-        sensors.append({
-            "name": "Pressure",
-            "unique_id": "airsensor_pressure",
-            "state_topic": f"{self.base_topic}/pressure",
-            "unit_of_measurement": "hPa",
-            "device_class": "pressure",
-            "state_class": "measurement",
-            "availability": {
-                "topic": self.availability_topic,
-                "payload_available": "online",
-                "payload_not_available": "offline"
-            }
-        })
-
-        # Particulate Matter sensors (only if PM sensor enabled)
+        yield Sensor("pressure", "Pressure", "hPa", "pressure")
         if self.pms5003_enabled:
-            sensors.extend([
-                {
-                    "name": "PM1",
-                    "unique_id": "airsensor_pm1",
-                    "state_topic": f"{self.base_topic}/pm1",
-                    "unit_of_measurement": "μg/m³",
-                    "device_class": "pm1",
-                    "state_class": "measurement",
-                    "icon": "mdi:smoke",
-                    "availability": [
-                        {"topic": self.availability_topic, "payload_available": "online", "payload_not_available": "offline"},
-                        {"topic": self.pms5003_availability, "payload_available": "online", "payload_not_available": "offline"}
-                    ],
-                    "availability_mode": "all"
-                },
-                {
-                    "name": "PM2.5",
-                    "unique_id": "airsensor_pm25",
-                    "state_topic": f"{self.base_topic}/pm25",
-                    "unit_of_measurement": "μg/m³",
-                    "device_class": "pm25",
-                    "state_class": "measurement",
-                    "icon": "mdi:smoke",
-                    "availability": [
-                        {"topic": self.availability_topic, "payload_available": "online", "payload_not_available": "offline"},
-                        {"topic": self.pms5003_availability, "payload_available": "online", "payload_not_available": "offline"}
-                    ],
-                    "availability_mode": "all"
-                },
-                {
-                    "name": "PM10",
-                    "unique_id": "airsensor_pm10",
-                    "state_topic": f"{self.base_topic}/pm10",
-                    "unit_of_measurement": "μg/m³",
-                    "device_class": "pm10",
-                    "state_class": "measurement",
-                    "icon": "mdi:smoke",
-                    "availability": [
-                        {"topic": self.availability_topic, "payload_available": "online", "payload_not_available": "offline"},
-                        {"topic": self.pms5003_availability, "payload_available": "online", "payload_not_available": "offline"}
-                    ],
-                    "availability_mode": "all"
-                }
-            ])
+            for key, name in (("pm1", "PM1"), ("pm25", "PM2.5"), ("pm10", "PM10")):
+                yield Sensor(key, name, "μg/m³", key, "mdi:smoke", availability=self.pms5003_availability)
 
-        # Light sensor - device-level availability only
-        sensors.append({
-            "name": "Light Level",
-            "unique_id": "airsensor_lux",
-            "state_topic": f"{self.base_topic}/lux",
-            "unit_of_measurement": "lx",
-            "device_class": "illuminance",
-            "state_class": "measurement",
-            "availability": {
-                "topic": self.availability_topic,
-                "payload_available": "online",
-                "payload_not_available": "offline"
+        yield Sensor("lux", "Light Level", "lx", "illuminance")
+        yield Sensor("oxi", "Oxidising Gases", "Ω", icon="mdi:molecule")
+        yield Sensor("red", "Reducing Gases", "Ω", icon="mdi:molecule")
+        yield Sensor("nh3", "Ammonia", "Ω", icon="mdi:molecule")
+
+    def _send_discovery(self):
+        """Publish one retained configuration per enabled measurement."""
+        device = {
+            "identifiers": [self.device_info.get("identifier", "airsensor_01")],
+            "name": self.device_info.get("name", "Air Quality Sensor"),
+            "manufacturer": self.device_info.get("manufacturer", "artyzan.net"),
+        }
+
+        def availability(topic):
+            return {"topic": topic, "payload_available": "online", "payload_not_available": "offline"}
+
+        online = availability(self.availability_topic)
+        for sensor in self._sensors():
+            unique_id = f"airsensor_{sensor.id_suffix or sensor.key}"
+            payload = {
+                "name": sensor.name,
+                "unique_id": unique_id,
+                "state_topic": f"{self.base_topic}/{sensor.key}",
+                "unit_of_measurement": sensor.unit,
             }
-        })
+            if sensor.device_class:
+                payload["device_class"] = sensor.device_class
+            payload["state_class"] = "measurement"
+            if sensor.icon:
+                payload["icon"] = sensor.icon
+            if sensor.diagnostic:
+                payload["entity_category"] = "diagnostic"
+            if sensor.availability:
+                payload["availability"] = [online, availability(sensor.availability)]
+                payload["availability_mode"] = "all"
+            else:
+                payload["availability"] = online
+            payload["device"] = device
 
-        # MICS6814 Gas Sensors - device-level availability only
-        sensors.append({
-            "name": "Oxidising Gases",
-            "unique_id": "airsensor_oxi",
-            "state_topic": f"{self.base_topic}/oxi",
-            "unit_of_measurement": "Ω",
-            "state_class": "measurement",
-            "icon": "mdi:molecule",
-            "availability": {
-                "topic": self.availability_topic,
-                "payload_available": "online",
-                "payload_not_available": "offline"
-            }
-        })
-
-        sensors.append({
-            "name": "Reducing Gases",
-            "unique_id": "airsensor_red",
-            "state_topic": f"{self.base_topic}/red",
-            "unit_of_measurement": "Ω",
-            "state_class": "measurement",
-            "icon": "mdi:molecule",
-            "availability": {
-                "topic": self.availability_topic,
-                "payload_available": "online",
-                "payload_not_available": "offline"
-            }
-        })
-
-        sensors.append({
-            "name": "Ammonia",
-            "unique_id": "airsensor_nh3",
-            "state_topic": f"{self.base_topic}/nh3",
-            "unit_of_measurement": "Ω",
-            "state_class": "measurement",
-            "icon": "mdi:molecule",
-            "availability": {
-                "topic": self.availability_topic,
-                "payload_available": "online",
-                "payload_not_available": "offline"
-            }
-        })
-
-        # Send discovery for each sensor
-        for sensor in sensors:
-            sensor['device'] = device
-
-            topic = f"{self.discovery_prefix}/sensor/{sensor['unique_id']}/config"
-            payload = json.dumps(sensor)
-
-            self.client.publish(topic, payload, retain=True)
-            logger.debug(f"Sent discovery: {sensor['name']}")
-
-        logger.info(f"Sent {len(sensors)} discovery messages")
+            topic = f"{self.discovery_prefix}/sensor/{unique_id}/config"
+            self.client.publish(topic, json.dumps(payload), retain=True)
+            logger.debug("Sent discovery: %s", sensor.name)
 
     def publish_data(self, data: Dict[str, Any]):
         """Publish sensor data to MQTT"""
