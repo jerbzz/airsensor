@@ -272,6 +272,15 @@ display:
   rotation: 90  # 0, 90, 180, or 270
 ```
 
+## Unit tests
+
+Run from the repository root with Python 3.13 and the Paho MQTT version in
+`requirements.txt`. The MQTT tests use a mock client and need no Pi or broker.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
 ## License
 
 [BSD 2-Clause](LICENSE)
