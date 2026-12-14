@@ -29,89 +29,41 @@ A system to collect data from the Pimoroni Enviro+ and deliver it to HomeAssista
 ### 1. Hardware Setup
 
 1. Attach Enviro+ HAT to Raspberry Pi GPIO header
-2. Connect SCD41 sensor via I2C (Qwiic/STEMMA QT or GPIO pins 1,3,5,7,9)
+2. Optionally connect the SCD41 via I²C and the PMS5003 to its Enviro+ socket.
 3. Use [Raspberry Pi Imager](https://www.raspberrypi.com/software/) to download and install Raspberry Pi OS Lite 64-bit on the micro-SD card.
 4. Power on the Pi
 5. Connect to the Pi over SSH, or using Raspberry Pi Connect
 
-### 2. Software Installation
+### 2. Install or update the v2 test version
 
-You can directly download and install the software and its prerequisites in one step. 
-You should examine the contents of any script before using it in this way!
-
-```
-curl https://raw.githubusercontent.com/jerbzz/airsensor/refs/heads/main/install.sh | bash
-```
-
-### 3. Configuration
-
-Edit `config/config.yaml` with your settings:
-
-```yaml
-mqtt:
-  enabled: true
-  broker: 192.168.1.100  # Your Home Assistant IP
-  username: mqtt_user     # If using authentication
-  password: mqtt_pass
-```
-
-### 4. Run
+Run as your usual Pi user. Review [install.sh](install.sh) and [install.py](install.py) first.
 
 ```bash
-# Test run
-python3 src/main.py
-
-# Or run as a service (auto-start on boot)
-sudo cp co2-monitor.service /etc/systemd/system/
-sudo systemctl enable co2-monitor
-sudo systemctl start co2-monitor
+curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/v2/install.sh -o airsensor-install.sh &&
+bash airsensor-install.sh
 ```
+
+This downloads the latest v2 branch, enables I²C and SPI and starts the service.
+Reboot if either interface was previously disabled. For the PMS5003, use
+`sudo raspi-config` to enable the serial hardware and disable the serial login
+console if needed. Check the configured port before rebooting.
+
+### 3. Check settings
+
+The installer keeps `/etc/airsensor/config.yaml`. On first install it copies
+`/opt/airsensor/config/config.yaml` if present, otherwise it uses
+[the defaults](config/config.yaml.default). MQTT and both add-ons default to off.
+
+```bash
+sudoedit /etc/airsensor/config.yaml
+sudo systemctl restart airsensor
+sudo journalctl -u airsensor -f
+```
+
+Set `mqtt.enabled`, `scd41.enabled` and `pms5003.enabled` as needed.
+Home Assistant requires an MQTT broker and its MQTT integration.
 
 ## Configuration
-
-The `config/config.yaml` file controls all settings:
-
-### Hardware Setup
-
-The CO2 Monitor supports different hardware configurations:
-
-**Configuration 1: Basic Enviro+ Only**
-```yaml
-scd41:
-  enabled: false
-enviro:
-  pm_sensor: false
-mqtt:
-  temp_humidity_mode: bme280_only
-```
-
-**Configuration 2: Enviro+ + SCD41 CO2 Sensor**
-```yaml
-scd41:
-  enabled: true
-  altitude: 0  # Set your altitude
-enviro:
-  pm_sensor: false
-mqtt:
-  temp_humidity_mode: scd41_primary
-```
-
-**Configuration 3: Full Setup (Enviro+ + PMS5003 + SCD41)**
-```yaml
-scd41:
-  enabled: true
-  altitude: 0
-enviro:
-  pm_sensor: true
-  pm_sleep_enabled: true  # Extends PM sensor life 6x+
-  pm_sleep_duration: 180  # Sleep 3 min, wake 30s to read
-mqtt:
-  temp_humidity_mode: scd41_primary
-```
-
-**Note on PM Sensor Lifespan:** The PMS5003 has a limited lifespan (~11 months continuous use). Sleep cycling (enabled by default) extends this to 6+ years with no impact on data quality. See `docs/PM_SENSOR_LIFECYCLE.md`.
-
-See `docs/HARDWARE_CONFIG.md` for detailed configuration guide for YOUR specific hardware.
 
 ### SCD41 Settings
 
@@ -129,9 +81,9 @@ display:
   enabled: true
   brightness: 1.0  # 0.0 to 1.0
   screens:
-    - co2_main      # Large CO2 display
-    - enviro_temp   # Temperature & humidity
-    - enviro_pm     # Particulate matter
+    - co2      # Large CO2 display
+    - temp   # Temperature & humidity
+    - pm     # Particulate matter
     - summary       # All-in-one
 ```
 
@@ -142,7 +94,7 @@ mqtt:
   enabled: true
   broker: homeassistant.local  # MQTT broker address
   discovery: true  # Auto-discovery in Home Assistant
-  base_topic: co2_monitor/sensor
+  base_topic: airsensor/readings
   temp_humidity_mode: scd41_primary  # See Temperature Modes section
 ```
 
@@ -282,7 +234,7 @@ scd41:
 
 5. **Check logs**
    ```bash
-   tail -f logs/co2_monitor.log
+   sudo journalctl -u airsensor -f
    # Look for "Connected to MQTT broker" or error messages
    ```
 
@@ -298,48 +250,17 @@ scd41:
 2. Verify connections
 3. Check logs for errors
 
-## Project Structure
+## Maintenance
 
-```
-co2-monitor/
-├── src/
-│   ├── main.py          # Main application
-│   ├── sensors.py       # Sensor management
-│   ├── display.py       # LCD display
-│   └── mqtt_manager.py  # MQTT/Home Assistant
-├── config/
-│   └── config.yaml      # Configuration file
-├── logs/                # Log files
-├── requirements.txt     # Python dependencies
-├── install.sh          # Installation script
-└── README.md           # This file
-```
-
-## Systemd Service Commands
+Rerun the installation command to update. Each run builds a fresh virtual
+environment under `/opt/airsensor-v2`. Previous releases remain on disk.
+The installer checks imports and settings before switching `current`.
+It keeps the original installation in place and saves the previous systemd
+unit as `/opt/airsensor-v2/original.service` on migration.
 
 ```bash
-# Start service
-sudo systemctl start co2-monitor
-
-# Stop service
-sudo systemctl stop co2-monitor
-
-# View status
-sudo systemctl status co2-monitor
-
-# View logs
-sudo journalctl -u co2-monitor -f
-
-# Restart after config changes
-sudo systemctl restart co2-monitor
-```
-
-## Updating
-
-```bash
-cd co2-monitor
-git pull  # If using git
-sudo systemctl restart co2-monitor
+sudo systemctl status airsensor --no-pager
+sudo journalctl -u airsensor -n 50 --no-pager
 ```
 
 ## Advanced Configuration
@@ -351,56 +272,13 @@ display:
   rotation: 90  # 0, 90, 180, or 270
 ```
 
-### Data Logging
-
-```yaml
-logging:
-  enabled: true
-  log_file: logs/sensor_data.log
-  rotation: daily
-```
-
-### Alerts (via MQTT)
-
-```yaml
-alerts:
-  enabled: true
-  co2_high: 1500
-  co2_very_high: 2000
-```
-
-## Development
-
-### Testing Individual Components
-
-```bash
-# Test sensors
-python3 src/sensors.py
-
-# Test display
-python3 src/display.py
-
-# Test MQTT
-python3 src/mqtt_manager.py
-```
-
-### Adding New Screens
-
-Edit `src/display.py` and add a new `_render_xxx()` method, then add the screen name to config:
-
-```yaml
-display:
-  screens:
-    - my_custom_screen
-```
-
 ## License
 
-MIT License - feel free to modify and use as you wish!
+[BSD 2-Clause](LICENSE)
 
 ## Support
 
-- Check logs: `logs/co2_monitor.log`
+- Check logs: `/var/log/airsensor/co2_monitor.log`
 - Pimoroni support: https://forums.pimoroni.com/
 - SCD41 info: https://github.com/pimoroni/scd4x-python
 
