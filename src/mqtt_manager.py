@@ -24,8 +24,7 @@ class Sensor:
     device_class: str | None = None
     icon: str | None = None
     availability: str | None = None
-    diagnostic: bool = False
-    id_suffix: str | None = None
+    diagnostic_id: str | None = None
 
 
 class MQTTManager:
@@ -89,8 +88,9 @@ class MQTTManager:
         if scd:
             # The existing unique ID uses "temp", but its state topic uses "temperature".
             yield Sensor("temperature_diagnostic", "Temperature (BME280)", "°C", "temperature",
-                         diagnostic=True, id_suffix="temp_diagnostic")
-            yield Sensor("humidity_diagnostic", "Humidity (BME280)", "%", "humidity", diagnostic=True)
+                         diagnostic_id="airsensor_temp_diagnostic")
+            yield Sensor("humidity_diagnostic", "Humidity (BME280)", "%", "humidity",
+                         diagnostic_id="airsensor_humidity_diagnostic")
 
         yield Sensor("pressure", "Pressure", "hPa", "pressure")
         if self.pms5003_enabled:
@@ -115,7 +115,7 @@ class MQTTManager:
 
         online = availability(self.availability_topic)
         for sensor in self._sensors():
-            unique_id = f"airsensor_{sensor.id_suffix or sensor.key}"
+            unique_id = sensor.diagnostic_id or f"airsensor_{sensor.key}"
             payload = {
                 "name": sensor.name,
                 "unique_id": unique_id,
@@ -127,7 +127,7 @@ class MQTTManager:
             payload["state_class"] = "measurement"
             if sensor.icon:
                 payload["icon"] = sensor.icon
-            if sensor.diagnostic:
+            if sensor.diagnostic_id:
                 payload["entity_category"] = "diagnostic"
             if sensor.availability:
                 payload["availability"] = [online, availability(sensor.availability)]
