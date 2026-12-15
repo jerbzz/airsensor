@@ -5,10 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-# The application imports GPIO at module level, even when the PMS5003 is disabled.
-gpio = Mock()
-with patch.dict(sys.modules, {"RPi": SimpleNamespace(GPIO=gpio), "RPi.GPIO": gpio}):
-    from src import sensors
+from src import sensors
 
 
 class SensorTestCase(unittest.TestCase):
@@ -49,5 +46,5 @@ class SensorTestCase(unittest.TestCase):
         """Use normal configuration switches, without PM sleep between test reads."""
         return sensors.SensorManager({
             "scd41": {"enabled": scd, "temperature_offset": 2},
-            "pms5003": {"enabled": pm, "pm_sleep_enabled": False},
+            "pms5003": {"enabled": pm, "pm_sleep_enabled": False, "pm_warmup_time": 0},
         })

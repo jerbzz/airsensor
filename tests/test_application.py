@@ -123,3 +123,27 @@ class ApplicationTests(SensorTestCase):
         data, published = self.cycle()
         self.assertEqual(data["enviro"].lux, 0)
         self.assertEqual(published["lux"], 0)
+
+    def test_sleeping_particles_stay_on_display_only(self):
+        """Publish a fresh zero once per wake, even if the value never changes."""
+        self.app.sensors = sensors.SensorManager({})
+        self.pm.return_value.read.return_value.pm_ug_per_m3.side_effect = lambda size: 0
+        for second in (30, 40, 210, 240):
+            self.clock.monotonic.return_value = second
+            self.clock.time.return_value = 1000 + second
+            data, published = self.cycle()
+            self.assertEqual(data["pms5003"].pm25, 0)
+            if second in (30, 240):
+                self.assertEqual(published["pm25"], 0)
+            else:
+                self.assertNotIn("pm25", published)
+                self.assertNotIn("pms5003/availability", published_messages(self.client))
+
+    def test_startup_keeps_first_sample_when_pm_already_asleep(self):
+        """The second startup read can arrive during the first sleep period."""
+        self.app.firstcycle = True
+        self.app.sensors = sensors.SensorManager({"pms5003": {"pm_warmup_time": 0}})
+        with patch.object(self.main.time, "sleep"):
+            _, published = self.cycle()
+        self.assertEqual(published["pm25"], 7)
+        self.assertNotIn("pm25", self.cycle()[1])

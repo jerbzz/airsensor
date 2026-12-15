@@ -148,8 +148,12 @@ class Airsensor:
 
         if self.firstcycle:
             logger.info("Waiting 10 seconds on first cycle for sensors to stabilise...")
+            first_pm = data["pms5003"]
             time.sleep(10)
             data = self.sensors.read_all()
+            # A short warm-up can put the PMS5003 back to sleep before the second read.
+            if first_pm and not first_pm.cached and data["pms5003"] and data["pms5003"].cached:
+                data["pms5003"] = first_pm
             self.firstcycle = False
 
         self._log_readings(data)
@@ -180,7 +184,7 @@ class Airsensor:
                         value(scd.co2, "ppm"), value(scd.temperature, "°C"), value(scd.humidity, "%"))
 
         pm = data.get("pms5003")
-        if pm and pm.pm_timestamp is not None and 0 <= time.time() - pm.pm_timestamp < 5:
+        if pm and not pm.cached:
             logger.info("PMS5003: PM1 = %s, PM2.5 = %s, PM10 = %s",
                         value(pm.pm1, "µg/m³"), value(pm.pm25, "µg/m³"), value(pm.pm10, "µg/m³"))
 

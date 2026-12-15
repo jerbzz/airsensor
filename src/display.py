@@ -243,8 +243,8 @@ class DisplayManager:
 
         # Show data age if available
         if _valid(pms.pm_timestamp):
-            age_seconds = time.time() - pms.pm_timestamp
-            if age_seconds < 60:
+            age_seconds = max(0, time.time() - pms.pm_timestamp)
+            if not pms.cached and age_seconds < 60:
                 age_text = "Live"
                 age_color = (0, 255, 0)
             elif age_seconds < 180:

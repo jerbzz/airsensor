@@ -22,6 +22,18 @@ class DisplayTests(unittest.TestCase):
         self.display._render_pm = Mock()
         self.display._render_baro = Mock()
 
+    def test_cached_pm_shows_age_even_in_first_minute(self):
+        """Inspect the LCD text without comparing fonts or pixels."""
+        del self.display._render_pm  # Use the real renderer for this test.
+        self.display.clear = Mock()
+        self.display.fonts["large"] = Mock()
+        sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, pm_timestamp=1000, cached=True)
+        with patch("time.time", return_value=1010):
+            self.display._render_pm({"pms5003": sample})
+        labels = [call.args[1] for call in self.display.draw.text.call_args_list]
+        self.assertIn("10s", labels)
+        self.assertNotIn("Live", labels)
+
     def test_available_screen_is_shown(self):
         """A valid CO2 reading should keep the first screen selected."""
         data = {"scd41": SimpleNamespace(co2=701)}

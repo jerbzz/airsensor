@@ -174,7 +174,7 @@ class MQTTManager:
             pm = data.get("pms5003")
             if not self.pms5003_enabled or pm is None:
                 self.client.publish(self.pms5003_availability, "offline", qos=1, retain=True)
-            else:
+            elif not pm.cached:
                 particles = {"pm1": pm.pm1, "pm25": pm.pm25, "pm10": pm.pm10}
                 # Leave availability unchanged while the PMS5003 is warming up.
                 if any(value is not None for value in particles.values()):

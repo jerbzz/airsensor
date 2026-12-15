@@ -140,7 +140,7 @@ class MQTTTests(unittest.TestCase):
 
     def test_zero_particulates_are_valid(self):
         """Distinguish clean air from missing measurements."""
-        make_mqtt().publish_data({"pms5003": SimpleNamespace(pm1=0, pm25=0, pm10=0)})
+        make_mqtt().publish_data({"pms5003": sensors.PMS5003Data(pm1=0, pm25=0, pm10=0)})
         for key in ("pm1", "pm25", "pm10"):
             self.client.publish.assert_any_call(f"{BASE_TOPIC}/{key}", 0)
 
@@ -197,8 +197,8 @@ class MQTTTests(unittest.TestCase):
             ("enviro", sensors.EnviroData(temperature=20), "humidity", "temperature", 20),
             ("enviro", sensors.EnviroData(oxidising=1000, nh3=3000), "red", "nh3", 3000),
             ("scd41", SimpleNamespace(co2=701, temperature=None, humidity=48), "temperature", "humidity", 48),
-            ("pms5003", SimpleNamespace(pm1=None, pm25=7, pm10=12), "pm1", "pm10", 12),
-            ("pms5003", SimpleNamespace(pm1=0, pm25=None, pm10=12), "pm25", "pm1", 0),
+            ("pms5003", sensors.PMS5003Data(pm1=None, pm25=7, pm10=12), "pm1", "pm10", 12),
+            ("pms5003", sensors.PMS5003Data(pm1=0, pm25=None, pm10=12), "pm25", "pm1", 0),
         ]
         for source, reading, missing, valid, expected in cases:
             with self.subTest(source=source, missing=missing):

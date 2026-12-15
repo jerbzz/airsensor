@@ -7,18 +7,13 @@ Clean interface to read from SCD41 and Enviro+ sensors
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from importlib import reload
 from typing import Any
 
-import RPi.GPIO as GPIO
-
 logger = logging.getLogger(__name__)
 
-# GPIO pins for PM sensor on Enviro+
-PM_ENABLE_PIN = 22  # Controls sleep/wake
-PM_RESET_PIN = 27   # Reset pin
 
 @dataclass
 class SCD41Data:
@@ -56,6 +51,7 @@ class PMS5003Data:
     pm25: float | None = None  # μg/m³
     pm10: float | None = None  # μg/m³
     pm_timestamp: float | None = None  # When PM data was last updated
+    cached: bool = False
 
 
 class ManagedSensor:
@@ -148,138 +144,57 @@ class SCD41Sensor:
 
 
 class PMS5003Sensor:
-    """PMS5003 Particulate Sensor Interface with Sleep/Wake Management"""
+    """Read one new frame per cycle and keep the last sample for the LCD."""
 
     def __init__(self, config: dict[str, Any]):
         from pms5003 import PMS5003
 
-        self.gpio_enabled = False
-
-        # Sleep/wake configuration
-        self.sleep_enabled = config.get('pm_sleep_enabled', True)
-        self.warmup_seconds = config.get('pm_warmup_time', 30)
-        self.sleep_seconds = config.get('pm_sleep_duration', 180)
-
-        # State tracking
-        self.last_wake_time = 0  # When we last woke the sensor
-        self.last_read_time = 0  # When we last successfully read
-        self.is_awake = False
-
-        # Cached values (returned when sleeping)
-        self.cached_pm1 = None
-        self.cached_pm25 = None
-        self.cached_pm10 = None
-
-        if self.sleep_enabled:
-            try:
-                GPIO.setmode(GPIO.BCM)
-                GPIO.setwarnings(False)
-                GPIO.setup(PM_ENABLE_PIN, GPIO.OUT)
-                GPIO.output(PM_ENABLE_PIN, GPIO.HIGH)
-                self.gpio_enabled = True
-                self.is_awake = True
-                self.last_wake_time = time.time()
-            except Exception as exc:
-                logger.warning("PM power control unavailable: %s", exc)
-
-        try:
-            self.pms5003 = PMS5003(device=config.get("serialport", "/dev/ttyS0"))
-        except Exception:
-            self._sleep()
-            raise
+        self.sleep_enabled = config.get("pm_sleep_enabled", True)
+        self.warmup_seconds = config.get("pm_warmup_time", 30)
+        self.sleep_seconds = config.get("pm_sleep_duration", 180)
+        self.cached = PMS5003Data(cached=True)
+        self.driver = PMS5003(device=config.get("serialport", "/dev/ttyS0"))
+        # pms5003 1.0.1 owns both pins and the UART but has no public sleep or flush methods.
+        self.port = self.driver._serial
+        self.enable_pin = self.driver._pin_enable
+        self.wake_at = None
+        self.ready_at = time.monotonic() + self.warmup_seconds
 
     def read(self) -> PMS5003Data:
-        """
-        Read PM sensor data.
-        Returns cached values if sensor is sleeping or warming up.
-        """
-        data = PMS5003Data()
+        """Wait for sleep and warm-up deadlines without pausing the application."""
+        now = time.monotonic()
+        if self.wake_at is not None:
+            if now < self.wake_at:
+                return self.cached
+            self.driver.set_pin(self.enable_pin, True)
+            self.wake_at = None
+            self.ready_at = now + self.warmup_seconds
 
-        # Always return cached values initially
-        data.pm1 = self.cached_pm1
-        data.pm25 = self.cached_pm25
-        data.pm10 = self.cached_pm10
-        data.pm_timestamp = self.last_read_time if self.last_read_time > 0 else None
+        if now < self.ready_at:
+            return self.cached
 
-        # If sleep management disabled, always try to read
-        if not self.sleep_enabled:
-            return self._attempt_read(data)
-
-        # Sleep management enabled - check if we should read
-        current_time = time.time()
-
-        # Determine if it's time to wake and read
-        if self.last_read_time == 0:
-            # Never read before - read now
-            should_read = True
-        else:
-            # Check if enough time has passed since last read
-            time_since_read = current_time - self.last_read_time
-            should_read = time_since_read >= self.sleep_seconds
-
-        if not should_read:
-            # Not time yet - keep sleeping, return cached values
-            if self.gpio_enabled and self.last_read_time > 0:
-                time_until_wake = self.sleep_seconds - (current_time - self.last_read_time)
-                logger.debug(f"PM sensor sleeping ({time_until_wake:.0f}s until wake)")
-            return data
-
-        # Time to read - ensure sensor is awake and warmed up
-        if not self._ensure_awake():
-            # Still warming up - return cached values
-            return data
-
-        # Sensor is ready - attempt read
-        result = self._attempt_read(data)
-
-        # Put sensor back to sleep
-        self._sleep()
-        return result
-
-    def _ensure_awake(self) -> bool:
-        """
-        Ensure sensor is awake and warmed up.
-        Returns True if ready to read, False if still warming up.
-        """
-        if not self.gpio_enabled:
-            # No GPIO control - always ready
-            return True
-
-        current_time = time.time()
-
-        # Check if already awake
-        if self.is_awake:
-            # Check if warmup complete
-            time_awake = current_time - self.last_wake_time
-            if time_awake < self.warmup_seconds:
-                logger.debug(f"PM sensor warming up ({time_awake:.0f}/{self.warmup_seconds}s)")
-                return False
-            # Warmup complete
-            return True
-
-        GPIO.output(PM_ENABLE_PIN, GPIO.HIGH)
-        self.is_awake = True
-        self.last_wake_time = current_time
-        return False
-
-    def _attempt_read(self, data: PMS5003Data) -> PMS5003Data:
-        """Let the manager handle a failed read without delaying other sensors."""
-        pm_data = self.pms5003.read()
-        self.cached_pm1 = data.pm1 = pm_data.pm_ug_per_m3(1.0)
-        self.cached_pm25 = data.pm25 = pm_data.pm_ug_per_m3(2.5)
-        self.cached_pm10 = data.pm10 = pm_data.pm_ug_per_m3(10)
-        self.last_read_time = data.pm_timestamp = time.time()
-        return data
-
-    def _sleep(self):
-        """Put sensor to sleep to save power."""
-        if self.gpio_enabled and self.is_awake:
-            GPIO.output(PM_ENABLE_PIN, GPIO.LOW)
-            self.is_awake = False
+        # Discard earlier cycles and warm-up frames before the driver validates the next frame.
+        self.port.reset_input_buffer()
+        frame = self.driver.read()
+        sample = PMS5003Data(
+            pm1=frame.pm_ug_per_m3(1.0),
+            pm25=frame.pm_ug_per_m3(2.5),
+            pm10=frame.pm_ug_per_m3(10),
+            pm_timestamp=time.time(),
+        )
+        if self.sleep_enabled:
+            self.driver.set_pin(self.enable_pin, False)
+            self.wake_at = time.monotonic() + self.sleep_seconds
+            self.cached = replace(sample, cached=True)
+        return sample
 
     def close(self):
-        """Put the sensor to sleep if power control is enabled."""
-        self._sleep()
+        """Release the UART even if the enable pin fails."""
+        try:
+            if self.sleep_enabled and self.wake_at is None:
+                self.driver.set_pin(self.enable_pin, False)
+        finally:
+            self.port.close()
 
 
 class BME280Sensor:

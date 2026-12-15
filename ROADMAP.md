@@ -6,7 +6,7 @@ A standalone Raspberry Pi Zero 2 W monitor with a Pimoroni Enviro+, optional SCD
 
 - **Phase 1 complete.** Tag `v1.0.0` at `47b17e7` passed a cold boot on the Pi. All 13 Home Assistant entities reported. The installer preserves configuration in `/etc/airsensor/config.yaml`, builds a fresh virtual environment and runs systemd as `airsensor`.
 - **Phase 2.1 and 2.1b complete in code.** Paho handles asynchronous reconnects. Discovery uses sensor definitions. Local tests matched the previous discovery payloads across all four hardware combinations.
-- **GitHub Actions.** At `e1abbca`, both workflows ran on Node.js 24 without deprecation warnings. Pylint scored 8.84/10 against a 9.0 threshold. The README badges track `v2`. Weekly Dependabot checks for Actions will start when the configuration reaches `main`.
+- **GitHub Actions.** At `ffc7843`, 50 tests passed and Pylint scored 9.22/10 against a 9.0 threshold. Both workflows use Node.js 24. The README badges track `v2`. Weekly Dependabot checks for Actions will start when the configuration reaches `main`.
 
 ## Phase 2.2a — tests before fixes
 
@@ -35,17 +35,24 @@ Keep the failing tests active during the fixes. Preserve zero readings, negative
 
 ## Phase 2.2f - software version reporting
 
-Home Assistant reported `v2-dev (5d2b00c)` and all 13 sensor entities from the Pi. The startup announcement now uses standard output so the journal can capture it at any log level. MQTT publishes the version on each connection as retained `<base_topic>/version` and Home Assistant `sw_version`.
+Home Assistant confirmed `v2-dev (ffc7843)` and all 13 entities after a fast-forward update of the [development checkout](README.md#optional-development-checkout-on-the-pi). The startup version appeared in the journal. MQTT publishes it on each connection as retained `<base_topic>/version` and Home Assistant `sw_version`.
+
+## Phase 2.5 - PMS5003 reliability (brought forward)
+
+One wake cycle received 1,248 bytes, equivalent to 39 frames. The application read one frame. The byte count alone cannot establish its age.
+
+**Implemented locally.** The Pimoroni driver owns the UART and GPIO. Clear the input queue after warm-up and before each read, including continuous mode. Cached values keep their age on the LCD and stay out of MQTT and the log. Tests cover timing, zero readings, timeouts and recovery. A simulated UART with `pms5003` 1.0.1 discarded 39 queued frames and returned a fresh zero.
+
+**Pending on the Pi.** Check several sleep and wake cycles, LCD age, one MQTT publication per particle size per sample, timeout recovery and any delay to other readings before Phase 2.3.
 
 ## Next steps
 
-1. Verify a fast-forward update of the [development checkout](README.md#optional-development-checkout-on-the-pi) on the Pi. Compare the journal announcement with Home Assistant. Check rollback and the GitHub archive stamp on the next full install.
-2. Test cold boot, sensor recovery and a broker outage on the Pi. Check fresh Home Assistant readings, availability, discovery and uninterrupted LCD operation.
+1. Check rollback and the GitHub archive stamp on the next full install.
+2. Test cold boot and a broker outage on the Pi. Home Assistant recorded an 80-second SCD41 outage and recovery while other sensors continued reporting.
 3. **Phase 2.3** - Test display rotation independently of measurement timing with a fake clock. Review rendered image previews and check the LCD.
 4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.
 5. **Phase 2.4b** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.
-6. **Phase 2.5** - Review `PMS5003Sensor` in detail. Check serial and GPIO ownership, timeouts, sleep, warm-up, first fresh sample and recovery. Verify that cached readings are never sent as fresh.
-7. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
+6. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
 
 ## Later phases
 
