@@ -1,0 +1,81 @@
+"""Test screen selection without a display or graphics libraries."""
+
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+
+class DisplayTests(unittest.TestCase):
+    """Observe the selected renderer without comparing pixels."""
+
+    def setUp(self):
+        with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
+            from src.display import DisplayManager
+
+        with patch.object(DisplayManager, "_initialise"):
+            self.display = DisplayManager({"screens": ["co2", "pm", "baro"]})
+        self.display.disp = Mock()
+        self.display.draw = Mock()
+        self.display.fonts = {"small": Mock(), "medium": Mock(), "tiny": Mock()}
+        self.display._render_co2 = Mock()
+        self.display._render_pm = Mock()
+        self.display._render_baro = Mock()
+
+    def test_available_screen_is_shown(self):
+        """A valid CO2 reading should keep the first screen selected."""
+        data = {"scd41": SimpleNamespace(co2=701)}
+        self.display.update(data)
+        self.display._render_co2.assert_called_once_with(data)
+        self.display.disp.display.assert_called_once()
+
+    def test_display_skips_two_unavailable_screens(self):
+        """Skip missing CO2 and warming-up PM to display a healthy barometer."""
+        data = {
+            "scd41": None,
+            "pms5003": SimpleNamespace(pm25=None),
+            "enviro": SimpleNamespace(pressure=1001),
+        }
+        self.display.update(data)
+        self.display._render_baro.assert_called_once_with(data)
+        self.display._render_pm.assert_not_called()
+
+    def test_recovered_screen_rejoins_rotation(self):
+        """Skip missing CO2 once, then show it on the next rotation."""
+        self.display.screens = ["co2", "baro"]
+        data = {"enviro": SimpleNamespace(pressure=1001)}
+        self.display.update(data)
+        self.display._render_baro.assert_called_once_with(data)
+        self.display.next_screen()
+        recovered = {**data, "scd41": SimpleNamespace(co2=701)}
+        self.display.update(recovered)
+        self.display._render_co2.assert_called_once_with(recovered)
+
+    def test_no_available_screen(self):
+        """Bound the search so a broken rotation cannot hang the suite."""
+        self.display.screens = ["co2", "pm"]
+        with patch.object(self.display, "_is_screen_available",
+                          side_effect=[False, False, AssertionError("Repeated screen search")]):
+            self.display.update({})
+        self.display._render_co2.assert_not_called()
+        self.display._render_pm.assert_not_called()
+
+    def test_empty_screen_list(self):
+        """An empty list should leave the LCD alone."""
+        self.display.screens = []
+        self.display.update({})
+        self.display.disp.display.assert_not_called()
+
+    def test_partial_readings_keep_valid_text(self):
+        """Exercise actual format strings without needing an LCD."""
+        cases = [
+            ("temp", SimpleNamespace(temperature=21.5, humidity=None), "21.5"),
+            ("gas", SimpleNamespace(oxidising=1000, reducing=None, nh3=3000), "3000"),
+        ]
+        for screen, env, expected in cases:
+            with self.subTest(screen=screen):
+                self.display.screens = [screen]
+                self.display.draw.text.reset_mock()
+                self.display.update({"enviro": env})
+                labels = [message.args[1] for message in self.display.draw.text.call_args_list]
+                self.assertTrue(any(expected in label for label in labels), labels)

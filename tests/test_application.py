@@ -1,0 +1,115 @@
+"""Check handover of partial measurements between application components."""
+
+import sys
+from contextlib import ExitStack
+from dataclasses import dataclass
+from unittest.mock import Mock, patch
+
+from src import mqtt_manager
+from tests.mqtt_support import make_mqtt, mock_client, published_messages
+from tests.sensor_support import SensorTestCase, sensors
+
+
+@dataclass(frozen=True)
+class SensorCase:
+    """Pair a simulated driver fault with a representative reading."""
+
+    driver: Mock
+    method: str
+    group: str
+    field: str
+    topic: str
+    expected: float
+
+
+class ApplicationTests(SensorTestCase):
+    """Healthy readings should still reach the display and MQTT."""
+
+    def setUp(self):
+        super().setUp()
+        # main.py imports these modules by their unqualified names and edits sys.path.
+        modules = {"sensors": sensors, "mqtt_manager": mqtt_manager, "display": Mock(), "yaml": Mock()}
+        with patch.dict(sys.modules, modules), patch.object(sys, "path", sys.path.copy()):
+            from src.main import Airsensor
+
+        self.client = mock_client(self)
+        self.app = Airsensor.__new__(Airsensor)
+        self.app.config = {}
+        self.app.firstcycle = False
+        self.app.display = Mock()
+        self.app.mqtt = make_mqtt()
+        self.scd.return_value.measure.return_value = (701, 24, 48, 987)
+
+    def cycle(self):
+        """Capture display input and MQTT output for just one update."""
+        self.client.publish.reset_mock()
+        self.app.display.update.reset_mock()
+        self.app._update_cycle()
+        self.app.display.update.assert_called_once()
+        data = self.app.display.update.call_args.args[0]
+        messages = published_messages(self.client)
+        readings = {key: value for key, value in messages.items() if key.split("/")[-1] != "availability"}
+        return data, readings
+
+    def cycle_with_failures(self, devices, failed):
+        """Start fresh drivers and limit each simulated fault to one cycle."""
+        self.scd.return_value.data_ready = False
+        self.app.sensors = self.manager(scd=True, pm=True)
+        self.scd.return_value.data_ready = True
+        with ExitStack() as stack:
+            for name in failed:
+                case = devices[name]
+                stack.enter_context(patch.object(case.driver, case.method, side_effect=OSError(name)))
+            return self.cycle()
+
+    def test_sensor_failures_leave_healthy_readings_on_both_outputs(self):
+        """Check one representative measurement from each driver, including simultaneous faults."""
+        devices = {
+            "BME280": SensorCase(self.bme, "get_temperature", "enviro", "temperature", "temperature_diagnostic", 21.5),
+            "LTR559": SensorCase(self.light, "get_lux", "enviro", "lux", "lux", 18),
+            "MICS6814": SensorCase(self.gas, "read_all", "enviro", "oxidising", "oxi", 1000),
+            "SCD41": SensorCase(self.scd.return_value, "measure", "scd41", "co2", "co2", 701),
+            "PMS5003": SensorCase(self.pm.return_value, "read", "pms5003", "pm25", "pm25", 7),
+        }
+        cases = [()]  # Healthy control
+        cases.extend((name,) for name in devices)
+        cases.extend([("LTR559", "SCD41"), tuple(devices)])
+
+        for failed in cases:
+            with self.subTest(failed=failed):
+                data, published = self.cycle_with_failures(devices, failed)
+
+                for name, case in devices.items():
+                    value = getattr(data[case.group], case.field, None)
+                    if name in failed:
+                        self.assertIsNone(value, name)
+                        self.assertNotIn(case.topic, published)
+                    else:
+                        self.assertEqual(value, case.expected, name)
+                        self.assertEqual(published.get(case.topic), case.expected, name)
+                if len(failed) == len(devices):
+                    self.assertEqual(published, {})
+
+    def test_partial_bme280_read_does_not_block_display_or_mqtt(self):
+        """A missing humidity value should leave temperature and light available."""
+        self.app.sensors = self.manager(scd=True, pm=True)
+        self.bme.get_humidity.side_effect = OSError("Humidity unavailable")
+        data, published = self.cycle()
+        self.assertEqual(data["enviro"].temperature, 21.5)
+        self.assertEqual(data["enviro"].lux, 18)
+        self.assertEqual(published["temperature_diagnostic"], 21.5)
+        self.assertNotIn("humidity_diagnostic", published)
+        self.assertEqual(published.get("lux"), 18)
+
+    def test_light_publication_resumes_after_failure(self):
+        """An outage should neither repeat a stale reading nor suppress a later zero."""
+        self.app.sensors = self.manager(scd=True, pm=True)
+        self.light.get_lux.side_effect = [18, OSError("I2C failure"), 0]
+        _, healthy = self.cycle()
+        self.assertEqual(healthy["lux"], 18)
+        _, failed = self.cycle()
+        self.assertNotIn("lux", failed)
+        self.clock.monotonic.return_value = 60
+        data, published = self.cycle()
+        self.assertEqual(data["enviro"].lux, 0)
+        self.assertEqual(published["lux"], 0)

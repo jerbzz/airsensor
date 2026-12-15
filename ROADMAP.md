@@ -8,19 +8,32 @@ A standalone Raspberry Pi Zero 2 W monitor with a Pimoroni Enviro+, optional SCD
 - **Phase 2.1 and 2.1b complete in code.** Paho handles asynchronous reconnects. Discovery uses sensor definitions. Local tests matched the previous discovery payloads across all four hardware combinations.
 - **Testing brought forward from Phase 3.** At `95a7d28`, 12 MQTT unit tests passed on GitHub Actions. Pylint scored 8.58/10 against a 9.0 threshold. These tests mock the MQTT client. Separate local TCP tests exercised Paho reconnects.
 
+## Phase 2.2a — tests before fixes
+
+Local Python 3.12 run against the unchanged application: 28 of 39 test methods passed. The other 11 produced 9 assertion failures and 7 errors, counting individual subtests. Normal readings passed for all five sensors and all four hardware combinations.
+
+- Sensor manager — missing SCD41 at startup, failed readiness check and PMS5003 retry timing.
+- Application - missing gas values interrupt logging before either output updates, including when all sensors fail.
+- MQTT - missing humidity can stop later publications. Missing temperature suppresses valid humidity. Non-finite light readings reach MQTT.
+- Display - screen selection fails with consecutive unavailable screens, no available screen or an empty list. Missing humidity or gas values break formatting.
+
+Keep the failing tests active during the fixes. Preserve zero readings, negative temperatures and the distinction between a disabled SCD41 and an offline one. When configured, the SCD41 remains the primary source even during an outage.
+
 ## Next steps
 
 1. Confirm which revision is on the Pi. The last confirmed hardware test used the baseline. With approval, test the newer MQTT code during a broker outage and recovery. Check fresh timestamps, availability, discovery and uninterrupted LCD operation. The current `install.sh` downloads the tip of `v2`, even from a tagged checkout.
-2. **Phase 2.2 — sensor failure isolation.** Start with tests for a missing or failing sensor. Keep healthy readings and display screens working, handle missing values in logging and recover when readings resume.
-3. **Phase 2.3** — Schedule display rotation independently of measurements using monotonic time.
-4. **Phase 2.4** — Check SCD41 compensation units, use validated BME280 pressure and investigate temperature bias.
-5. **Phase 2.5** — Test PMS5003 sleep, warm-up and recovery. Distinguish stale readings from fresh samples.
-6. **Phase 2.6** — Ensure clean shutdown and propagate fatal errors to systemd.
+2. **Phase 2.2b-e - sensor failure isolation.** Separate the onboard drivers and make logging, display and MQTT tolerate missing values. Rerun the suite and review the diff.
+   - In **2.2c**, test `ManagedSensor` initialisation, reads, repeated failures and recovery. Use a fake monotonic clock to check the 60-second retry boundary and limit repeated logs.
+   - Verify that retries neither block nor restart healthy drivers. Distinguish disabled, not ready and failed sensors.
+3. **Phase 2.3** - Test display rotation independently of measurement timing with a fake clock. Review rendered image previews and check the LCD.
+4. **Phase 2.4** - Test SCD41 pressure compensation units and missing or invalid BME280 pressure. Investigate temperature bias on hardware.
+5. **Phase 2.5** - Test PMS5003 sleep, warm-up, first fresh sample and recovery. Check that stale readings are never sent as fresh.
+6. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
 
 ## Later phases
 
-- **3** — Review package layout, configuration validation and shared readings. Extend the test suite as responsibilities move.
-- **4** — Evaluate MQTT device discovery, per-device identifiers and diagnostics. Plan migration without losing Home Assistant history.
-- **5** — Simplify setup with hardware detection and prompts. Address UART configuration, pip cache warnings and retention of previous installs.
-- **6** — Verify installation and upgrade instructions, document rollback and prepare a tested release.
-- **7** — Consider optional Home Assistant display controls.
+- **3** - Review package layout and shared readings. Test configuration defaults, missing or invalid settings and compatibility with existing configurations.
+- **4** - Evaluate MQTT device discovery, per-device identifiers and diagnostics. Check availability after reconnect and verify that migration preserves Home Assistant entities and history.
+- **5** - Test fresh installs, repeat runs and upgrades on the Pi Zero 2 W. Check hardware detection, prompts, UART setup, pip cache permissions and preservation of settings and previous installs.
+- **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
+- **7** - If Home Assistant display controls are added, test valid and invalid commands and continued local operation during broker outages.

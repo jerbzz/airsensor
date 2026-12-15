@@ -3,27 +3,18 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import call, patch
+from unittest.mock import call
 
 from src.mqtt_manager import MQTTManager
+from tests.mqtt_support import BASE_TOPIC, make_mqtt, mock_client, published_messages
+from tests.sensor_support import sensors
 
 
 class MQTTTests(unittest.TestCase):
     """Exercise the real manager with only Paho's network client replaced."""
 
     def setUp(self):
-        patcher = patch("src.mqtt_manager.mqtt.Client", autospec=True)
-        self.client = patcher.start().return_value
-        self.addCleanup(patcher.stop)
-        self.client.is_connected.return_value = True
-
-    def manager(self, scd=True, pm=True, **settings):
-        """Build the manager with the selected add-ons and MQTT settings."""
-        return MQTTManager({
-            "mqtt": {"base_topic": "hall", **settings},
-            "scd41": {"enabled": scd},
-            "pms5003": {"enabled": pm},
-        })
+        self.client = mock_client(self)
 
     def connect(self, failed=False):
         """Simulate a Paho connection response."""
@@ -49,7 +40,7 @@ class MQTTTests(unittest.TestCase):
             for pm in (False, True):
                 with self.subTest(scd=scd, pm=pm):
                     self.client.reset_mock()
-                    self.manager(scd, pm)
+                    make_mqtt(scd, pm)
                     expected = base.copy()
                     if scd:
                         expected.update(("co2", "temp_diagnostic", "humidity_diagnostic"))
@@ -64,48 +55,54 @@ class MQTTTests(unittest.TestCase):
 
     def test_diagnostic_id_and_custom_topics(self):
         """Keep the original BME280 ID even though its topic uses a longer name."""
-        device = {"identifier": "pi", "name": "Hallway", "manufacturer": "Example"}
-        self.manager(device=device, discovery_prefix="ha")
+        device = {"identifier": "pi", "name": "Example sensor", "manufacturer": "Example"}
+        make_mqtt(device=device, discovery_prefix="ha")
         sensor = self.discovery()["ha/sensor/airsensor_temp_diagnostic/config"]
-        self.assertEqual(sensor["state_topic"], "hall/temperature_diagnostic")
+        self.assertEqual(sensor["state_topic"], f"{BASE_TOPIC}/temperature_diagnostic")
         self.assertEqual(sensor["entity_category"], "diagnostic")
-        self.assertEqual(sensor["device"], {"identifiers": ["pi"], "name": "Hallway", "manufacturer": "Example"})
+        self.assertEqual(sensor["device"], {"identifiers": ["pi"], "name": "Example sensor", "manufacturer": "Example"})
 
     def test_availability_depends_on_measurement_source(self):
         """Optional sensors require both device and sensor availability."""
-        self.manager()
+        make_mqtt()
         entities = self.discovery()
         for key, source in (("temperature", "scd41"), ("co2", "scd41"), ("pm25", "pms5003")):
             sensor = entities[f"homeassistant/sensor/airsensor_{key}/config"]
             self.assertEqual(sensor["availability_mode"], "all")
             self.assertEqual([item["topic"] for item in sensor["availability"]],
-                             ["hall/availability", f"hall/{source}/availability"])
+                             [f"{BASE_TOPIC}/availability", f"{BASE_TOPIC}/{source}/availability"])
         self.assertEqual(entities["homeassistant/sensor/airsensor_pm25/config"]["unit_of_measurement"], "μg/m³")
         self.assertEqual(entities["homeassistant/sensor/airsensor_oxi/config"]["unit_of_measurement"], "Ω")
 
+    def test_default_base_topic(self):
+        """Omitting base_topic uses the application fallback."""
+        MQTTManager({"mqtt": {}, "scd41": {"enabled": False}, "pms5003": {"enabled": False}})
+        sensor = self.discovery()["homeassistant/sensor/airsensor_lux/config"]
+        self.assertEqual(sensor["state_topic"], "airsensor/lux")
+
     def test_connection_setup(self):
         """Start asynchronously with backoff and a retained Last Will."""
-        self.manager(broker="example.local", port=1884, username="pi", password="test")
+        make_mqtt(broker="example.local", port=1884, username="pi", password="test")
         self.client.connect_async.assert_called_once_with("example.local", 1884)
         self.client.loop_start.assert_called_once()
         self.client.reconnect_delay_set.assert_called_once_with(min_delay=1, max_delay=120)
         self.client.username_pw_set.assert_called_once_with("pi", "test")
-        self.client.will_set.assert_called_once_with("hall/availability", "offline", qos=1, retain=True)
+        self.client.will_set.assert_called_once_with(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
 
     def test_reconnect_repeats_discovery(self):
         """A restarted broker needs a complete set of discovery messages."""
-        self.manager()
+        make_mqtt()
         self.connect()
         first = self.client.publish.call_args_list.copy()
         self.assertEqual(len(first), 14)
-        self.assertEqual(first[0], call("hall/availability", "online", qos=1, retain=True))
+        self.assertEqual(first[0], call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True))
         self.client.publish.reset_mock()
         self.connect()
         self.assertEqual(self.client.publish.call_args_list, first)
 
     def test_rejected_connection_does_not_announce_online(self):
         """Rejected credentials must leave the device offline."""
-        self.manager()
+        make_mqtt()
         with self.assertLogs("src.mqtt_manager", level="ERROR"):
             self.connect(failed=True)
         self.client.publish.assert_not_called()
@@ -113,38 +110,100 @@ class MQTTTests(unittest.TestCase):
     def test_offline_skips_measurements(self):
         """Skip stale readings during outages."""
         self.client.is_connected.return_value = False
-        self.manager().publish_data({})
+        make_mqtt().publish_data({})
         self.client.publish.assert_not_called()
 
     def test_manual_configuration_still_publishes(self):
         """Disabling discovery must leave state publishing active."""
-        manager = self.manager(discovery=False)
+        manager = make_mqtt(discovery=False)
         self.connect()
-        self.client.publish.assert_called_once_with("hall/availability", "online", qos=1, retain=True)
+        self.client.publish.assert_called_once_with(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True)
         manager.publish_data({"scd41": SimpleNamespace(co2=700, temperature=21.23, humidity=45)})
-        self.client.publish.assert_any_call("hall/co2", 700)
-        self.client.publish.assert_any_call("hall/temperature", 21.2)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/co2", 700)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 21.2)
 
     def test_bme280_is_primary_without_scd41(self):
         """Use the onboard sensor when the CO2 breakout is absent."""
-        manager = self.manager(scd=False)
+        manager = make_mqtt(scd=False)
         sensor = self.discovery()["homeassistant/sensor/airsensor_temperature/config"]
-        self.assertEqual(sensor["availability"]["topic"], "hall/availability")
+        self.assertEqual(sensor["availability"]["topic"], f"{BASE_TOPIC}/availability")
         env = SimpleNamespace(temperature=20, humidity=50, pressure=1001, lux=0, oxidising=1, reducing=2, nh3=3)
         manager.publish_data({"enviro": env})
-        self.client.publish.assert_any_call("hall/temperature", 20)
-        self.client.publish.assert_any_call("hall/humidity", 50)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 20)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/humidity", 50)
 
     def test_zero_particulates_are_valid(self):
         """Distinguish clean air from missing measurements."""
-        self.manager().publish_data({"pms5003": SimpleNamespace(pm1=0, pm25=0, pm10=0)})
+        make_mqtt().publish_data({"pms5003": SimpleNamespace(pm1=0, pm25=0, pm10=0)})
         for key in ("pm1", "pm25", "pm10"):
-            self.client.publish.assert_any_call(f"hall/{key}", 0)
+            self.client.publish.assert_any_call(f"{BASE_TOPIC}/{key}", 0)
+
+    def publish(self, manager, **data):
+        """Return only the messages from this reading cycle, keyed by relative topic."""
+        self.client.publish.reset_mock()
+        manager.publish_data(data)
+        return published_messages(self.client)
+
+    def test_offline_scd41_keeps_bme280_diagnostic(self):
+        """Do not switch temperature sources during an outage."""
+        manager = make_mqtt()
+        env = sensors.EnviroData(temperature=30, humidity=35)
+        offline = self.publish(manager, enviro=env, scd41=None, pms5003=None)
+        self.assertEqual(offline["availability"], "online")
+        for sensor in ("scd41", "pms5003"):
+            self.assertEqual(offline[f"{sensor}/availability"], "offline")
+        self.assertEqual(offline["temperature_diagnostic"], 30)
+        self.assertEqual(offline["humidity_diagnostic"], 35)
+        for topic in ("temperature", "humidity", "co2", "pm1", "pm25", "pm10"):
+            self.assertNotIn(topic, offline)
+
+        scd = SimpleNamespace(co2=701, temperature=21, humidity=48)
+        recovered = self.publish(manager, enviro=env, scd41=scd)
+        self.assertEqual(recovered["scd41/availability"], "online")
+        self.assertEqual(recovered["temperature"], 21)
+        self.assertEqual(recovered["humidity"], 48)
+        self.assertEqual(recovered["co2"], 701)
+
+    def test_zero_and_subzero_readings(self):
+        """Zero is a measurement and temperatures may be negative."""
+        manager = make_mqtt(scd=False)
+        for temperature in (0, -3.5):
+            with self.subTest(temperature=temperature):
+                env = sensors.EnviroData(temperature=temperature, humidity=0, lux=0)
+                messages = self.publish(manager, enviro=env)
+                self.assertEqual(messages["temperature"], temperature)
+                self.assertEqual(messages["humidity"], 0)
+                self.assertEqual(messages["lux"], 0)
+
+    def test_invalid_light_is_omitted(self):
+        """Skip missing and non-finite values while continuing to publish gas readings."""
+        manager = make_mqtt()
+        for lux in (None, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(lux=lux):
+                messages = self.publish(manager, enviro=sensors.EnviroData(lux=lux, oxidising=1000))
+                self.assertNotIn("lux", messages)
+                self.assertEqual(messages["oxi"], 1000)
+
+    def test_partial_readings_keep_valid_measurements(self):
+        """A missing field should not suppress its neighbours."""
+        cases = [
+            ("enviro", sensors.EnviroData(humidity=50), "temperature", "humidity", 50),
+            ("enviro", sensors.EnviroData(temperature=20), "humidity", "temperature", 20),
+            ("enviro", sensors.EnviroData(oxidising=1000, nh3=3000), "red", "nh3", 3000),
+            ("scd41", SimpleNamespace(co2=701, temperature=None, humidity=48), "temperature", "humidity", 48),
+            ("pms5003", SimpleNamespace(pm1=None, pm25=7, pm10=12), "pm1", "pm10", 12),
+        ]
+        for source, reading, missing, valid, expected in cases:
+            with self.subTest(source=source, missing=missing):
+                manager = make_mqtt(scd=source == "scd41")
+                messages = self.publish(manager, **{source: reading})
+                self.assertNotIn(missing, messages)
+                self.assertEqual(messages.get(valid), expected)
 
     def test_shutdown_waits_for_offline_acknowledgement(self):
         """Give the broker time to acknowledge the final retained state."""
-        self.manager().close()
-        self.client.publish.assert_any_call("hall/availability", "offline", qos=1, retain=True)
+        make_mqtt().close()
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
         self.client.publish.return_value.wait_for_publish.assert_called_once_with(timeout=2)
         self.client.disconnect.assert_called_once()
         self.client.loop_stop.assert_called_once()
@@ -153,6 +212,6 @@ class MQTTTests(unittest.TestCase):
         """Always release the network loop if the broker drops during shutdown."""
         self.client.publish.return_value.wait_for_publish.side_effect = RuntimeError("disconnected")
         with self.assertLogs("src.mqtt_manager", level="WARNING"):
-            self.manager().close()
+            make_mqtt().close()
         self.client.disconnect.assert_called_once()
         self.client.loop_stop.assert_called_once()
