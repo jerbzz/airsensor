@@ -151,7 +151,9 @@ The `broker` address is your **MQTT broker**, which could be:
 
 ## Display Screens
 
-The LCD advances every `display.cycle_time` seconds (default 10). With multiple screens configured, hold a hand over the LTR559 to keep the current screen visible. Move your hand away to advance one screen and restart the timer. Sensor publication keeps its own schedule.
+The LCD refreshes once a second. Airsensor reads the onboard sensors and checks for new SCD41 measurements each second. With gestures enabled, the LTR559 also supplies light and proximity about every 100 ms. MQTT, measurement logs and PMS5003 checks use `general.update_interval` (default 20 seconds). The PM sensor keeps its own sleep and warm-up times.
+
+The LCD advances every `display.cycle_time` seconds (default 10). With multiple screens configured, hold a hand over the LTR559 to keep the current screen visible. Move your hand away to advance one screen and restart the timer.
 
 The LCD skips screens without usable readings:
 

@@ -53,11 +53,15 @@ Home Assistant recorded varying readings four minutes apart. Interrupting UART r
 
 **Verified locally.** Two schedules share a worker pool. With multiple screens, light and proximity are sampled together about every 100 ms. Approach holds the current screen while readings refresh. Withdrawal advances once and restarts the timer. Publishing stays on the normal measurement interval. All 64 tests passed. A simulated serial stall with real threads allowed a gesture while the PMS5003 was waiting.
 
+## Phase 2.3c - one-second local refresh
+
+**Verified locally.** Poll environmental sensors and redraw the LCD every second. Keep the last SCD41 sample for up to ten seconds between measurements. MQTT, logging and PMS5003 checks retain the configured interval. All 66 tests passed. A four-second simulated serial delay left the display responsive with real threads.
+
 ## Next steps
 
 1. Check rollback and the GitHub archive stamp on the next full install.
 2. Test cold boot and a broker outage on the Pi. Home Assistant recorded an 80-second SCD41 outage and recovery while other sensors continued reporting.
-3. **Phases 2.3 and 2.3b on the Pi** - Check screen order, PM age and the temperature row. Approach detection worked on `76371e3`. Verify the revised hold and withdrawal behaviour in normal lighting and during a UART timeout. Check MQTT frequency and confirm the proximity thresholds.
+3. **Display on the Pi** - Holding the LTR559 on `187707a` kept the current screen selected while values refreshed. Check withdrawal, rotation, temperature row, one-second PM age and light response, including during a UART timeout. Confirm MQTT frequency at the broker.
 4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.
 5. **Phase 2.4b** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.
 6. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
