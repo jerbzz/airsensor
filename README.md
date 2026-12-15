@@ -151,7 +151,9 @@ The `broker` address is your **MQTT broker**, which could be:
 
 ## Display Screens
 
-The LCD cycles through multiple screens:
+The LCD advances every `display.cycle_time` seconds (default 10). With multiple screens configured, bring a hand close to the LTR559 to advance once. Move it away before trying again. Each gesture restarts the timer. Sensor publication keeps its own schedule.
+
+The LCD skips screens without usable readings:
 
 1. **CO2 Main** - Large CO2 reading with color-coded status
 2. **Temperature** - Temp/humidity from both SCD41 and Enviro+

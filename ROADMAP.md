@@ -41,15 +41,23 @@ Home Assistant confirmed `v2-dev (ffc7843)` and all 13 entities after a fast-for
 
 One wake cycle received 1,248 bytes, equivalent to 39 frames. The application read one frame. The byte count alone cannot establish its age.
 
-**Implemented locally.** The Pimoroni driver owns the UART and GPIO. Clear the input queue after warm-up and before each read, including continuous mode. Cached values keep their age on the LCD and stay out of MQTT and the log. Tests cover timing, zero readings, timeouts and recovery. A simulated UART with `pms5003` 1.0.1 discarded 39 queued frames and returned a fresh zero.
+**Verified on the Pi at `3e90e5b`.** The Pimoroni driver owns the UART and GPIO. Clear the input queue after warm-up and before each read, including continuous mode. Cached values keep their age on the LCD and stay out of MQTT and the log. Tests cover timing, zero readings, timeouts and recovery. A simulated UART with `pms5003` 1.0.1 discarded 39 queued frames and returned a fresh zero.
 
-**Pending on the Pi.** Check several sleep and wake cycles, LCD age, one MQTT publication per particle size per sample, timeout recovery and any delay to other readings before Phase 2.3.
+Home Assistant recorded varying readings four minutes apart. Interrupting UART reception made only the three PM entities unavailable. They recovered in 116 seconds without restarting Airsensor. Check LCD age and rotation during a slow read in 2.3. Verify duplicate-free publication at the broker separately, as unchanged values can be invisible in Home Assistant history.
+
+## Phase 2.3 - independent display rotation
+
+**Verified locally.** The LCD rotates between measurements, including during slow reads. All 58 tests passed. Reviewed six Pillow previews using substitute fonts and adjusted the temperature screen to fit the bottom row.
+
+## Phase 2.3b - sensor scheduling and proximity
+
+**Verified locally.** Two schedules share a worker pool. With multiple screens, light and proximity are sampled together about every 100 ms. A hand approach advances once and restarts the rotation timer. Publishing stays on the normal measurement interval. All 62 tests passed. A simulated serial stall with real threads allowed a gesture while the PMS5003 was waiting.
 
 ## Next steps
 
 1. Check rollback and the GitHub archive stamp on the next full install.
 2. Test cold boot and a broker outage on the Pi. Home Assistant recorded an 80-second SCD41 outage and recovery while other sensors continued reporting.
-3. **Phase 2.3** - Test display rotation independently of measurement timing with a fake clock. Review rendered image previews and check the LCD.
+3. **Phases 2.3 and 2.3b on the Pi** - Check screen order, PM age and the temperature row. Test approach, hold and withdrawal in normal lighting and during a UART timeout. Check MQTT frequency and confirm the proximity thresholds.
 4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.
 5. **Phase 2.4b** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.
 6. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
@@ -60,4 +68,4 @@ One wake cycle received 1,248 bytes, equivalent to 39 frames. The application re
 - **4** - Evaluate MQTT device discovery, per-device identifiers and diagnostics. Check availability after reconnect and verify that migration preserves Home Assistant entities and history.
 - **5** - Test fresh installs, repeat runs and upgrades on the Pi Zero 2 W. Check hardware detection, prompts, UART setup, pip cache permissions and preservation of settings and previous installs.
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
-- **7** - If Home Assistant display controls are added, test valid and invalid commands and continued local operation during broker outages.
+- **7** - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
