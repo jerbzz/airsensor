@@ -11,6 +11,7 @@ import signal
 import logging
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
+from dataclasses import replace
 from math import isfinite
 from pathlib import Path
 from threading import Event
@@ -27,13 +28,19 @@ from version import software_version
 logger = logging.getLogger(__name__)
 
 
+def next_deadline(previous: float, interval: float, now: float) -> float:
+    """Keep a steady cadence without replaying missed cycles after a delay."""
+    due = previous + interval
+    return due if due > now else now + interval
+
+
 class SamplingSchedule:
     """Keep at most one read in flight for a group of sensors."""
 
     def __init__(self, read: Callable, interval: float):
         self.read = read
         self.interval = interval
-        self.next_read = 0
+        self.next_read = time.monotonic()
         self.pending: Future | None = None
 
     def poll(self, executor: Executor, now: float):
@@ -44,7 +51,7 @@ class SamplingSchedule:
             self.pending = None
         if self.pending is None and now >= self.next_read:
             self.pending = executor.submit(self.read)
-            self.next_read = now + self.interval
+            self.next_read = next_deadline(self.next_read, self.interval, now)
         return sample
 
 
@@ -52,11 +59,11 @@ class Airsensor:
     """Main application class"""
 
     INPUT_INTERVAL = 0.1
+    REFRESH_INTERVAL = 1.0
 
     def __init__(self, config_path: str = "config/config.yaml"):
         self.config = self._load_config(config_path)
         self.stopping = Event()
-        self.firstcycle = True
 
         # Components
         self.sensors: SensorManager | None = None
@@ -137,7 +144,7 @@ class Airsensor:
 
     def run(self):
         """Finish any active read before closing the hardware."""
-        logger.info("Reading sensors every %ss, rotating the LCD every %ss",
+        logger.info("Reporting every %ss, rotating the LCD every %ss",
                     self.update_interval, self.display_cycle_time)
         try:
             with ThreadPoolExecutor(max_workers=2) as executor:
@@ -148,60 +155,54 @@ class Airsensor:
             self.stop()
 
     def _run_loop(self, executor: Executor):
-        """Rotate on a timer or a gesture, and publish only new measurement cycles."""
-        readings = SamplingSchedule(self._read_sensors, self.update_interval)
+        """Refresh the LCD independently of rotation, serial reads and reporting."""
+        readings = SamplingSchedule(self.sensors.read_environment, self.REFRESH_INTERVAL)
+        particles = SamplingSchedule(self.sensors.read_particles, self.update_interval)
         inputs = None
         if self.sensors.inputs:
             inputs = SamplingSchedule(self.sensors.read_inputs, self.INPUT_INTERVAL)
-        next_screen = None
-        latest = None
 
+        latest = {}
+        next_screen = None
+        next_refresh = time.monotonic()
+        next_report = time.monotonic() + 10  # Let the sensors settle before the first publication.
         while not self.stopping.is_set():
             now = time.monotonic()
             controls = inputs.poll(executor, now) if inputs else None
             sample = readings.poll(executor, now)
+            pm = particles.poll(executor, now)
             if sample is not None:
-                latest = sample
+                latest.update(sample)
                 if self.display and next_screen is None:
                     next_screen = now + self.display_cycle_time
+            if pm is not None:
+                latest.update(pm)
 
             if next_screen is not None:
                 withdrawn = controls is not None and self.display.hand_withdrawn(controls.proximity)
                 if withdrawn or (not self.display.hand_near and now >= next_screen):
                     self.display.next_screen()
                     next_screen = now + self.display_cycle_time
-                    if sample is None:
-                        self.display.update(latest)
+                    next_refresh = now
+                if now >= next_refresh:
+                    frame = latest.copy()
+                    if controls is not None:
+                        frame["enviro"] = replace(frame["enviro"], lux=controls.lux)
+                    self.display.update(frame)
+                    next_refresh = next_deadline(next_refresh, self.REFRESH_INTERVAL, now)
 
-            if sample is not None:
-                self._update_cycle(sample)
+            if now >= next_report and "enviro" in latest:
+                self._publish(latest.copy())
+                next_report = now + self.update_interval
+                pm_sample = latest.get("pms5003")
+                if pm_sample and not pm_sample.cached:
+                    latest["pms5003"] = replace(pm_sample, cached=True)
 
             self.stopping.wait(self.INPUT_INTERVAL)
 
-    def _read_sensors(self):
-        """Collect a complete sample on a worker thread."""
-        data = self.sensors.read_all()
-
-        if self.firstcycle:
-            logger.info("Waiting 10 seconds on first cycle for sensors to stabilise...")
-            first_pm = data["pms5003"]
-            if self.stopping.wait(10):
-                return None
-            data = self.sensors.read_all()
-            # A short warm-up can put the PMS5003 back to sleep before the second read.
-            if first_pm and not first_pm.cached and data["pms5003"] and data["pms5003"].cached:
-                data["pms5003"] = first_pm
-            self.firstcycle = False
-
-        return data
-
-    def _update_cycle(self, data):
-        """Send each new sample to the outputs once."""
+    def _publish(self, data):
+        """Log and publish only at the configured reporting interval."""
         self._log_readings(data)
-
-        # Update display
-        if self.display:
-            self.display.update(data)
 
         # Publish to MQTT
         if self.mqtt:
