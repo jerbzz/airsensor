@@ -278,6 +278,68 @@ sudo systemctl status airsensor --no-pager
 sudo journalctl -u airsensor -n 50 --no-pager
 ```
 
+### Optional development checkout on the Pi
+
+For frequent Python changes, run the same service from a Git checkout.
+First let the normal v2 installer finish and verify that the service works.
+The [systemd override](installer/development.conf) changes only the entry
+point. It keeps the installed virtual environment, settings, logs and
+`airsensor` service account. Only trusted users should edit the checkout
+because its code can read the MQTT credentials.
+
+**Set up once** as your normal Pi user. Install Git with `sudo apt install git`
+if needed. Start with an unused `/opt/airsensor-dev` path.
+
+```bash
+sudo mkdir -m 0755 /opt/airsensor-dev &&
+sudo chown "$(id -u):$(id -g)" /opt/airsensor-dev &&
+cd /opt/airsensor-dev &&
+(umask 022 && git clone --branch v2 --single-branch https://github.com/jerbzz/airsensor.git .)
+```
+
+**Enable development mode** on a new or existing checkout.
+
+```bash
+cd /opt/airsensor-dev &&
+cmp requirements.txt /opt/airsensor-v2/current/requirements.txt &&
+sudo install -Dm644 installer/development.conf /etc/systemd/system/airsensor.service.d/development.conf &&
+sudo systemctl daemon-reload &&
+sudo systemctl restart airsensor
+```
+
+**Update after a push** with these commands.
+
+```bash
+cd /opt/airsensor-dev &&
+(umask 022 && git pull --ff-only) &&
+cmp requirements.txt /opt/airsensor-v2/current/requirements.txt &&
+sudo systemctl restart airsensor
+```
+
+If `cmp` reports a difference, the restart is skipped. Disable the override
+below and rerun the normal installer before re-enabling development mode.
+Do the same for service or installer changes.
+
+**Verify** that the running command includes `/opt/airsensor-dev/src/main.py`.
+Compare the short commit ID with the startup log or Home Assistant device
+information. A `-dirty` suffix indicates tracked changes at startup.
+
+```bash
+git -C /opt/airsensor-dev log -1 --oneline
+sudo systemctl status airsensor --no-pager
+sudo journalctl -u airsensor -g 'Starting Airsensor' -n 1 --no-pager
+```
+
+**Return to the installed release** by removing only this override.
+The checkout stays in place. The override survives reboots and reinstalls
+until you remove it.
+
+```bash
+sudo rm /etc/systemd/system/airsensor.service.d/development.conf &&
+sudo systemctl daemon-reload &&
+sudo systemctl restart airsensor
+```
+
 ## Advanced Configuration
 
 ### Custom Display Rotation

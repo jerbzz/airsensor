@@ -39,7 +39,7 @@ Log the startup version and publish it on each MQTT connection as retained `<bas
 
 ## Next steps
 
-1. Check the reported version against the deployed revision after the next update.
+1. Verify the optional [development checkout](README.md#optional-development-checkout-on-the-pi) on the Pi. A local simulation passed the fast-forward update, startup version and switch back to installed code. Check the real systemd override and rollback on hardware.
 2. Confirm which revision is on the Pi. With approval, deploy and test cold boot, sensor recovery and a broker outage. Check fresh Home Assistant readings, availability, discovery and uninterrupted LCD operation. The current `install.sh` downloads the tip of `v2`, even from a tagged checkout.
 3. **Phase 2.3** - Test display rotation independently of measurement timing with a fake clock. Review rendered image previews and check the LCD.
 4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.
