@@ -7,6 +7,7 @@ Includes auto-discovery and clean data publishing
 import json
 import logging
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any
 
 import paho.mqtt.client as mqtt
@@ -140,79 +141,56 @@ class MQTTManager:
             self.client.publish(topic, json.dumps(payload), retain=True)
             logger.debug("Sent discovery: %s", sensor.name)
 
+    def _publish_values(self, values, availability=None):
+        """Publish valid fields independently and report availability for the group."""
+        valid = {key: value for key, value in values.items() if value is not None and isfinite(value)}
+        if availability:
+            status = "online" if valid else "offline"
+            self.client.publish(availability, status, qos=1, retain=True)
+        for key, value in valid.items():
+            self.client.publish(f"{self.base_topic}/{key}", round(value, 1))
+
     def publish_data(self, data: dict[str, Any]):
-        """Publish sensor data to MQTT"""
+        """Keep the configured temperature source even during an outage."""
         if not self.client.is_connected():
-            logger.debug("Not connected to MQTT broker - skipping publish")
             return
 
         try:
-            # Publish device-level online status heartbeat
             self.client.publish(self.availability_topic, "online", qos=1, retain=True)
 
-            # CO2 (only if SCD41 enabled and available)
-            scd41 = data.get('scd41')
-            if scd41 and scd41.co2 is not None:
-                # SCD41 is working - publish availability and data
-                self.client.publish(self.scd41_availability, "online", qos=1, retain=True)
-                self.client.publish(f"{self.base_topic}/co2", scd41.co2)
-
-                if self.scd41_enabled:
-                    # SCD41 is primary source for temp/humidity
-                    self.client.publish(f"{self.base_topic}/temperature", round(scd41.temperature, 1))
-                    self.client.publish(f"{self.base_topic}/humidity", round(scd41.humidity, 1))
+            scd = data.get("scd41")
+            if self.scd41_enabled and scd:
+                self._publish_values({
+                    "co2": scd.co2,
+                    "temperature": scd.temperature,
+                    "humidity": scd.humidity,
+                }, self.scd41_availability)
             else:
-                # SCD41 not working or not available
                 self.client.publish(self.scd41_availability, "offline", qos=1, retain=True)
 
-            # PMS5003 sensor group
-            # Only mark as unavailable if sensor actually failed to read (not just sleeping)
-            pms = data.get('pms5003')
-            if pms:
-                # We got a PMS5003Data object - check if it has actual data or is just empty (sleeping)
-                if pms.pm25 is not None:
-                    # PM sensor successfully read data - publish availability and data
-                    self.client.publish(self.pms5003_availability, "online", qos=1, retain=True)
-                    if pms.pm1 is not None:
-                        self.client.publish(f"{self.base_topic}/pm1", round(pms.pm1, 1))
-                    if pms.pm25 is not None:
-                        self.client.publish(f"{self.base_topic}/pm25", round(pms.pm25, 1))
-                    if pms.pm10 is not None:
-                        self.client.publish(f"{self.base_topic}/pm10", round(pms.pm10, 1))
-                # If pms.pm25 is None, sensor is sleeping or warming up - don't change availability status
-                # This prevents "Unavailable" flashing during normal sleep cycles
-            else:
-                # No PMS5003Data object at all - sensor initialisation failed
+            pm = data.get("pms5003")
+            if not self.pms5003_enabled or pm is None:
                 self.client.publish(self.pms5003_availability, "offline", qos=1, retain=True)
+            else:
+                particles = {"pm1": pm.pm1, "pm25": pm.pm25, "pm10": pm.pm10}
+                # Leave availability unchanged while the PMS5003 is warming up.
+                if any(value is not None for value in particles.values()):
+                    self._publish_values(particles, self.pms5003_availability)
 
-            # Enviro+ sensors (no separate availability - always available if device is online)
-            enviro = data.get('enviro')
-            if enviro:
-                # Temperature and humidity (if SCD41 not primary)
-                if not self.scd41_enabled and enviro.temperature is not None:
-                    self.client.publish(f"{self.base_topic}/temperature", round(enviro.temperature, 1))
-                    self.client.publish(f"{self.base_topic}/humidity", round(enviro.humidity, 1))
-                elif self.scd41_enabled and enviro.temperature is not None:
-                    # Publish as diagnostic sensors
-                    self.client.publish(f"{self.base_topic}/temperature_diagnostic", round(enviro.temperature, 1))
-                    self.client.publish(f"{self.base_topic}/humidity_diagnostic", round(enviro.humidity, 1))
-
-                # Other Enviro+ sensors
-                if enviro.pressure is not None:
-                    self.client.publish(f"{self.base_topic}/pressure", round(enviro.pressure, 1))
-                if enviro.lux is not None:
-                    self.client.publish(f"{self.base_topic}/lux", round(enviro.lux, 1))
-                if enviro.oxidising is not None:
-                    self.client.publish(f"{self.base_topic}/oxi", enviro.oxidising)
-                if enviro.reducing is not None:
-                    self.client.publish(f"{self.base_topic}/red", enviro.reducing)
-                if enviro.nh3 is not None:
-                    self.client.publish(f"{self.base_topic}/nh3", enviro.nh3)
-
-            logger.debug("Published sensor data to MQTT")
-
-        except Exception as e:
-            logger.error(f"Error publishing to MQTT: {e}")
+            env = data.get("enviro")
+            if env:
+                suffix = "_diagnostic" if self.scd41_enabled else ""
+                self._publish_values({
+                    f"temperature{suffix}": env.temperature,
+                    f"humidity{suffix}": env.humidity,
+                    "pressure": env.pressure,
+                    "lux": env.lux,
+                    "oxi": env.oxidising,
+                    "red": env.reducing,
+                    "nh3": env.nh3,
+                })
+        except Exception as exc:
+            logger.error("Error publishing to MQTT: %s", exc)
 
     def close(self):
         """Wait briefly for the broker to acknowledge the retained offline status."""

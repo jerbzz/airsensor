@@ -192,6 +192,7 @@ class MQTTTests(unittest.TestCase):
             ("enviro", sensors.EnviroData(oxidising=1000, nh3=3000), "red", "nh3", 3000),
             ("scd41", SimpleNamespace(co2=701, temperature=None, humidity=48), "temperature", "humidity", 48),
             ("pms5003", SimpleNamespace(pm1=None, pm25=7, pm10=12), "pm1", "pm10", 12),
+            ("pms5003", SimpleNamespace(pm1=0, pm25=None, pm10=12), "pm25", "pm1", 0),
         ]
         for source, reading, missing, valid, expected in cases:
             with self.subTest(source=source, missing=missing):
@@ -199,6 +200,18 @@ class MQTTTests(unittest.TestCase):
                 messages = self.publish(manager, **{source: reading})
                 self.assertNotIn(missing, messages)
                 self.assertEqual(messages.get(valid), expected)
+
+    def test_warmup_and_invalid_samples_have_different_availability(self):
+        """An empty PM sample is expected during warm-up. Invalid samples are unusable."""
+        manager = make_mqtt()
+        warming = self.publish(manager, pms5003=sensors.PMS5003Data())
+        self.assertNotIn("pms5003/availability", warming)
+        invalid = self.publish(manager, pms5003=sensors.PMS5003Data(pm25=float("inf")),
+                               scd41=SimpleNamespace(co2=None, temperature=float("nan"), humidity=None))
+        self.assertEqual(invalid["pms5003/availability"], "offline")
+        self.assertEqual(invalid["scd41/availability"], "offline")
+        self.assertNotIn("pm25", invalid)
+        self.assertNotIn("temperature", invalid)
 
     def test_shutdown_waits_for_offline_acknowledgement(self):
         """Give the broker time to acknowledge the final retained state."""

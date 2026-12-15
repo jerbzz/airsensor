@@ -9,6 +9,7 @@ import sys
 import time
 import signal
 import logging
+from math import isfinite
 from pathlib import Path
 
 # Add src to path
@@ -141,8 +142,6 @@ class Airsensor:
 
     def _update_cycle(self):
         """Single update cycle - read sensors, update display, publish data"""
-        #try:
-        # Read all sensors
         data = self.sensors.read_all()
 
         if self.firstcycle:
@@ -151,20 +150,7 @@ class Airsensor:
             data = self.sensors.read_all()
             self.firstcycle = False
 
-        # Log readings
-        if data['scd41']:
-            scd = data['scd41']
-            logger.info(f"SCD41: CO2 = {scd.co2} ppm, T = {scd.temperature} °C, RH = {scd.humidity} %")
-
-        if data['pms5003']:
-            pms = data['pms5003']
-            # only log fresh data
-            if pms.pm_timestamp is not None and (time.time() - pms.pm_timestamp) < 5:
-                logger.info(f"PMS5003: PM1 = {pms.pm1}, PM2.5 = {pms.pm25}, PM10 = {pms.pm10} µg/m³")
-
-        env = data['enviro']
-        logger.info(f"Enviro+: P = {env.pressure} hPa, L = {env.lux} lux")
-        logger.info(f"MICS6814: Oxi = {env.oxidising / 1000:.0f} kΩ, Red = {env.reducing / 1000:.0f} kΩ, NH₃ = {env.nh3 / 1000:.0f} kΩ")
+        self._log_readings(data)
 
         # Update display
         if self.display:
@@ -178,8 +164,30 @@ class Airsensor:
         if self.config.get('logging', {}).get('enabled', False):
             self._log_data(data)
 
-        #except Exception as e:
-        #    logger.error(f"Error in update cycle: {e}")
+    @staticmethod
+    def _log_readings(data: dict):
+        """Log available measurements, keeping gas resistance in kilohms."""
+        def value(number, unit, scale=1):
+            if number is None or not isfinite(number):
+                return "--"
+            return f"{number / scale:g} {unit}"
+
+        scd = data.get("scd41")
+        if scd:
+            logger.info("SCD41: CO2 = %s, T = %s, RH = %s",
+                        value(scd.co2, "ppm"), value(scd.temperature, "°C"), value(scd.humidity, "%"))
+
+        pm = data.get("pms5003")
+        if pm and pm.pm_timestamp is not None and 0 <= time.time() - pm.pm_timestamp < 5:
+            logger.info("PMS5003: PM1 = %s, PM2.5 = %s, PM10 = %s",
+                        value(pm.pm1, "µg/m³"), value(pm.pm25, "µg/m³"), value(pm.pm10, "µg/m³"))
+
+        env = data.get("enviro")
+        if env:
+            logger.info("Enviro+: P = %s, L = %s", value(env.pressure, "hPa"), value(env.lux, "lux"))
+            logger.info("MICS6814: Oxi = %s, Red = %s, NH3 = %s",
+                        value(env.oxidising, "kΩ", 1000), value(env.reducing, "kΩ", 1000),
+                        value(env.nh3, "kΩ", 1000))
 
     def _log_data(self, data: dict):
         """Log sensor data to file"""
