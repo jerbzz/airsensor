@@ -32,6 +32,9 @@ def _text(value, unit="", decimals=0):
 class DisplayManager:
     """Manages the Enviro+ ST7735 LCD display"""
 
+    PROXIMITY_NEAR = 1500
+    PROXIMITY_FAR = 500
+
     def __init__(self, config: dict[str, Any]):
         self.config = config
         self.disp = None
@@ -39,6 +42,7 @@ class DisplayManager:
         self.draw = None
         self.fonts = {}
         self.current_screen = 0
+        self.hand_near = False
         self.screens = config.get('screens') or []
         self._initialise()
 
@@ -165,6 +169,17 @@ class DisplayManager:
         if screen_name == "summary":
             return ((scd is not None and any(_valid(v) for v in (scd.co2, scd.temperature, scd.humidity)))
                     or (pm is not None and _valid(pm.pm25)))
+        return False
+
+    def hand_approached(self, proximity: int | None) -> bool:
+        """Advance once per approach. Require a clear withdrawal before rearming."""
+        if proximity is None:
+            return False
+        if proximity < self.PROXIMITY_FAR:
+            self.hand_near = False
+        if proximity > self.PROXIMITY_NEAR and not self.hand_near:
+            self.hand_near = True
+            return True
         return False
 
     def next_screen(self):

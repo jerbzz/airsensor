@@ -200,3 +200,40 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors.close.assert_called_once()
         self.app.mqtt.publish_data.assert_not_called()
         self.app.display.update.assert_not_called()
+
+    def test_gesture_resets_rotation_without_republishing(self):
+        """Advance during a pending read and allow a full interval on the new screen."""
+        self.app.sensors = Mock()
+        self.app.display_cycle_time = 5
+        self.app.update_interval = 4
+        self.app.mqtt = Mock()
+        self.app.display.hand_approached.side_effect = lambda distance: distance > 1500
+        now = 0
+        blocked = Future()
+
+        def submit(read):
+            result = Future()
+            if read == self.app.sensors.read_inputs:
+                result.set_result(sensors.EnviroData(proximity=1800 if now == 4 else 0))
+            elif now == 0:
+                result.set_result({"timestamp": 0})
+            else:
+                return blocked
+            return result
+
+        def advance(_):
+            nonlocal now
+            now += 1
+            if now == 11:
+                self.app.stopping.set()
+
+        turns = []
+        self.app.display.next_screen.side_effect = lambda: turns.append(now)
+        executor = Mock()
+        executor.submit.side_effect = submit
+        with (patch.object(self.main.time, "monotonic", side_effect=lambda: now),
+              patch.object(self.app.stopping, "wait", side_effect=advance)):
+            self.app._run_loop(executor)
+        self.assertEqual(turns, [5, 10])
+        self.app.mqtt.publish_data.assert_called_once_with({"timestamp": 0})
+        self.assertEqual(executor.submit.call_args_list.count(call(self.app._read_sensors)), 2)

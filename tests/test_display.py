@@ -36,6 +36,12 @@ class DisplayTests(unittest.TestCase):
                 labels = [call.args[1] for call in self.display.draw.text.call_args_list]
                 self.assertIn(expected, labels)
 
+    def test_one_advance_per_approach(self):
+        """A held hand, noisy readings or a missing sample must not repeat a gesture."""
+        values = [0, 1600, 1800, 1400, None, 1600, 300, 1600]
+        turns = [i for i, value in enumerate(values) if self.display.hand_approached(value)]
+        self.assertEqual(turns, [1, 7])
+
     def test_available_screen_is_shown(self):
         """A valid CO2 reading should keep the first screen selected."""
         data = {"scd41": SimpleNamespace(co2=701)}

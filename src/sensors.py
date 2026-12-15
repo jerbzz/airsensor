@@ -252,23 +252,20 @@ class LTR559Sensor:
 
     def read_into(self, data: EnviroData) -> None:
         """Record light in lux and the raw proximity value."""
-        data.lux = round(self.sensor.get_lux(), 1)
-        data.proximity = self.sensor.get_proximity()
+        self.sensor.update_sensor()
+        data.lux = round(self.sensor.get_lux(passive=True), 1)
+        data.proximity = self.sensor.get_proximity(passive=True)
 
 
 class EnviroSensor:
     """Collect independent onboard readings into one Enviro+ sample."""
 
-    def __init__(self):
-        self.sensors = (
-            ManagedSensor("BME280", BME280Sensor),
-            ManagedSensor("MICS6814", MICS6814Sensor),
-            ManagedSensor("LTR559", LTR559Sensor),
-        )
+    def __init__(self, *sensors: ManagedSensor):
+        self.sensors = sensors
 
-    def read(self) -> EnviroData:
-        """Start a fresh sample so failed readings never reuse old values."""
-        data = EnviroData()
+    def read(self, inputs: EnviroData | None = None) -> EnviroData:
+        """Copy the last completed input sample before adding slower measurements."""
+        data = replace(inputs) if inputs is not None else EnviroData()
         for sensor in self.sensors:
             sensor.read(data)
         return data
@@ -291,7 +288,25 @@ class SensorManager:
             self.scd41 = ManagedSensor("SCD41", partial(SCD41Sensor, scd))
         if pm.get("enabled", True):
             self.pms5003 = ManagedSensor("PMS5003", partial(PMS5003Sensor, pm))
-        self.enviro = EnviroSensor()
+
+        board = [
+            ManagedSensor("BME280", BME280Sensor),
+            ManagedSensor("MICS6814", MICS6814Sensor),
+        ]
+        light = ManagedSensor("LTR559", LTR559Sensor)
+        display = config.get("display", {})
+        self.inputs = None
+        self.latest_inputs = None
+        if display.get("enabled") and len(display.get("screens") or []) > 1:
+            self.inputs = EnviroSensor(light)
+        else:
+            board.append(light)
+        self.enviro = EnviroSensor(*board)
+
+    def read_inputs(self) -> EnviroData:
+        """Publish a whole snapshot so a simultaneous board read never sees half a sample."""
+        self.latest_inputs = self.inputs.read()
+        return self.latest_inputs
 
     def read_all(self) -> dict[str, Any]:
         """Read all sensors and return combined data"""
@@ -302,7 +317,7 @@ class SensorManager:
             'timestamp': time.time()
         }
 
-        data['enviro'] = self.enviro.read()
+        data['enviro'] = self.enviro.read(self.latest_inputs)
 
         if self.scd41:
             data['scd41'] = self.scd41.read()
@@ -320,6 +335,8 @@ class SensorManager:
         if self.pms5003:
             self.pms5003.close()
 
+        if self.inputs:
+            self.inputs.close()
         self.enviro.close()
         logger.info("All sensors closed")
 

@@ -140,7 +140,7 @@ class Airsensor:
         logger.info("Reading sensors every %ss, rotating the LCD every %ss",
                     self.update_interval, self.display_cycle_time)
         try:
-            with ThreadPoolExecutor(max_workers=1) as executor:
+            with ThreadPoolExecutor(max_workers=2) as executor:
                 self._run_loop(executor)
         except KeyboardInterrupt:
             logger.info("Keyboard interrupt received")
@@ -148,13 +148,17 @@ class Airsensor:
             self.stop()
 
     def _run_loop(self, executor: Executor):
-        """Rotate on a timer, and publish only new measurement cycles."""
+        """Rotate on a timer or a gesture, and publish only new measurement cycles."""
         readings = SamplingSchedule(self._read_sensors, self.update_interval)
+        inputs = None
+        if self.sensors.inputs:
+            inputs = SamplingSchedule(self.sensors.read_inputs, self.INPUT_INTERVAL)
         next_screen = None
         latest = None
 
         while not self.stopping.is_set():
             now = time.monotonic()
+            controls = inputs.poll(executor, now) if inputs else None
             sample = readings.poll(executor, now)
             if sample is not None:
                 latest = sample
@@ -162,7 +166,8 @@ class Airsensor:
                     next_screen = now + self.display_cycle_time
 
             if next_screen is not None:
-                if now >= next_screen:
+                gesture = controls is not None and self.display.hand_approached(controls.proximity)
+                if gesture or now >= next_screen:
                     self.display.next_screen()
                     next_screen = now + self.display_cycle_time
                     if sample is None:

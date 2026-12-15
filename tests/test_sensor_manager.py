@@ -49,6 +49,33 @@ class ManagedSensorTests(SensorTestCase):
 class SensorManagerTests(SensorTestCase):
     """Test sensor combinations, isolation and retry behaviour."""
 
+    def test_fast_inputs_share_a_snapshot_with_normal_readings(self):
+        """Only one group reads the light driver, even during recovery."""
+        manager = sensors.SensorManager({"display": {"enabled": True, "screens": ["co2", "baro"]}})
+        self.assertEqual(manager.read_inputs().proximity, 42)
+        self.bme.get_temperature.assert_not_called()
+        first = manager.read_all()["enviro"]
+        self.assertEqual(first.lux, 18)
+        self.light.update_sensor.assert_called_once()
+        self.light.get_lux.assert_called_once_with(passive=True)
+        self.light.get_proximity.assert_called_once_with(passive=True)
+        self.light.update_sensor.side_effect = OSError("I2C failure")
+        self.assertIsNone(manager.read_inputs().proximity)
+        self.assertIsNone(manager.read_all()["enviro"].lux)
+        self.assertEqual(first.lux, 18)
+        self.light.update_sensor.side_effect = None
+        self.clock.monotonic.return_value = 60
+        self.assertEqual(manager.read_inputs().proximity, 42)
+        self.assertEqual(manager.read_all()["enviro"].lux, 18)
+
+    def test_no_fast_polling_without_screen_rotation(self):
+        """Single-screen and headless installations still collect ambient light."""
+        for enabled, screens in ((False, ["co2", "baro"]), (True, ["baro"]), (True, [])):
+            with self.subTest(enabled=enabled, screens=screens):
+                manager = sensors.SensorManager({"display": {"enabled": enabled, "screens": screens}})
+                self.assertIsNone(manager.inputs)
+                self.assertEqual(manager.read_all()["enviro"].lux, 18)
+
     def test_hardware_combinations(self):
         """The base board works with either, both or neither add-on."""
         for scd in (False, True):
