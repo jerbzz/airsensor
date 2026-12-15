@@ -28,11 +28,13 @@ class DisplayTests(unittest.TestCase):
         self.display.clear = Mock()
         self.display.fonts["large"] = Mock()
         sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, pm_timestamp=1000, cached=True)
-        with patch("time.time", return_value=1010):
-            self.display._render_pm({"pms5003": sample})
-        labels = [call.args[1] for call in self.display.draw.text.call_args_list]
-        self.assertIn("10s", labels)
-        self.assertNotIn("Live", labels)
+        for cached, age, expected in ((True, 10, "10s"), (False, 10, "10s"), (False, 0, "Live")):
+            sample.cached = cached
+            with self.subTest(cached=cached, age=age), patch("time.time", return_value=1000 + age):
+                self.display.draw.text.reset_mock()
+                self.display._render_pm({"pms5003": sample})
+                labels = [call.args[1] for call in self.display.draw.text.call_args_list]
+                self.assertIn(expected, labels)
 
     def test_available_screen_is_shown(self):
         """A valid CO2 reading should keep the first screen selected."""

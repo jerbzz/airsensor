@@ -222,7 +222,7 @@ class DisplayManager:
         self.clear()
         self.draw.text((5, 2), "Temperature & Humidity", font=self.fonts['small'], fill=(200, 200, 200))
 
-        y = 22
+        y = 18
         for label, source in (("SCD41:", data.get("scd41")), ("Enviro:", data.get("enviro"))):
             if not source or not (_valid(source.temperature) or _valid(source.humidity)):
                 continue
@@ -231,7 +231,7 @@ class DisplayManager:
             humidity = _text(source.humidity, "%")
             self.draw.text((10, y + 12), temp, font=self.fonts['medium'], fill=(255, 150, 0))
             self.draw.text((90, y + 12), humidity, font=self.fonts['medium'], fill=(100, 200, 255))
-            y += 32
+            y += 30
 
     def _render_pm(self, data: dict[str, Any]):
         """Render particulate matter screen"""
@@ -244,7 +244,8 @@ class DisplayManager:
         # Show data age if available
         if _valid(pms.pm_timestamp):
             age_seconds = max(0, time.time() - pms.pm_timestamp)
-            if not pms.cached and age_seconds < 60:
+            # Rotation can redraw an earlier sample before the next sensor poll.
+            if not pms.cached and age_seconds < 1:
                 age_text = "Live"
                 age_color = (0, 255, 0)
             elif age_seconds < 180:
