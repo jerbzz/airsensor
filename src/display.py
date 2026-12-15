@@ -6,6 +6,7 @@ Clean, modular screen management
 
 import time
 import logging
+from math import isfinite
 from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
@@ -17,6 +18,17 @@ logger = logging.getLogger(__name__)
 WIDTH = 160
 HEIGHT = 80
 
+
+def _valid(value):
+    """Zero is a valid reading."""
+    return value is not None and isfinite(value)
+
+
+def _text(value, unit="", decimals=0):
+    """Use a dash when a neighbour on the same screen is missing."""
+    return f"{value:.{decimals}f}{unit}" if _valid(value) else "--"
+
+
 class DisplayManager:
     """Manages the Enviro+ ST7735 LCD display"""
 
@@ -27,7 +39,7 @@ class DisplayManager:
         self.draw = None
         self.fonts = {}
         self.current_screen = 0
-        self.screens = config.get('screens')
+        self.screens = config.get('screens') or []
         self._initialise()
 
     def _initialise(self):
@@ -102,17 +114,19 @@ class DisplayManager:
 
     def update(self, data: dict[str, Any]):
         """Update display with current sensor data"""
-        if not self.disp:
+        if not self.disp or not self.screens:
             return
 
-        # Get current screen
-        screen_name = self.screens[self.current_screen]
-
-        # Check if screen is available based on sensors
-        if not self._is_screen_available(screen_name, data):
-            # Skip to next screen if current one isn't available
-            self.next_screen()
+        for _ in self.screens:
             screen_name = self.screens[self.current_screen]
+            if self._is_screen_available(screen_name, data):
+                break
+            self.next_screen()
+        else:
+            self.clear()
+            self.draw.text((10, 30), "No data", font=self.fonts["small"], fill=(200, 200, 200))
+            self.disp.display(self.img)
+            return
 
         # Render the screen
         if screen_name == 'co2':
@@ -131,21 +145,32 @@ class DisplayManager:
         # Display
         self.disp.display(self.img)
 
-    def _is_screen_available(self, screen_name: str, data: dict[str, Any]) -> bool:
-        """Check if a screen can be displayed based on available sensor data"""
-        scd41 = data.get('scd41')
-        pms5003 = data.get('pms5003')
-
-        if screen_name == 'co2':
-            return scd41 is not None
-        if screen_name == 'pm':
-            return pms5003 is not None
-
-        return True # it's only CO2 and PM we would want to disable
+    @staticmethod
+    def _is_screen_available(screen_name: str, data: dict[str, Any]) -> bool:
+        """Skip screens with no usable readings."""
+        scd = data.get("scd41")
+        pm = data.get("pms5003")
+        env = data.get("enviro")
+        if screen_name == "co2":
+            return scd is not None and _valid(scd.co2)
+        if screen_name == "pm":
+            return pm is not None and _valid(pm.pm25)
+        if screen_name == "temp":
+            return any(source and (_valid(source.temperature) or _valid(source.humidity))
+                       for source in (scd, env))
+        if screen_name == "gas":
+            return env is not None and any(_valid(v) for v in (env.oxidising, env.reducing, env.nh3))
+        if screen_name == "baro":
+            return env is not None and (_valid(env.pressure) or _valid(env.lux))
+        if screen_name == "summary":
+            return ((scd is not None and any(_valid(v) for v in (scd.co2, scd.temperature, scd.humidity)))
+                    or (pm is not None and _valid(pm.pm25)))
+        return False
 
     def next_screen(self):
-        """Switch to next screen"""
-        self.current_screen = (self.current_screen + 1) % len(self.screens)
+        """Switch to the next configured screen."""
+        if self.screens:
+            self.current_screen = (self.current_screen + 1) % len(self.screens)
 
     def _get_co2_color(self, co2: int) -> tuple:
         """Get color based on CO2 level"""
@@ -174,10 +199,6 @@ class DisplayManager:
         self.clear()
 
         scd41 = data.get('scd41')
-        if not scd41:
-            self.draw.text((10, 30), "No SCD41 data", font=self.fonts['small'], fill=(255, 0, 0))
-            return
-
         co2 = scd41.co2
         color = self._get_co2_color(co2)
         label = self._get_co2_label(co2)
@@ -193,51 +214,35 @@ class DisplayManager:
         self.draw.text((5, 58), label, font=self.fonts['small'], fill=color)
 
         # Temperature and humidity (small)
-        temp_text = f"{scd41.temperature:.1f}°C  {scd41.humidity:.0f}%"
+        temp_text = f"{_text(scd41.temperature, '°C', 1)}  {_text(scd41.humidity, '%')}"
         self.draw.text((80, 58), temp_text, font=self.fonts['tiny'], fill=(150, 150, 150))
 
     def _render_temp(self, data: dict[str, Any]):
-        """Render temperature/humidity screen"""
+        """Keep either measurement visible when the other is missing."""
         self.clear()
-
-        enviro = data.get('enviro')
-        scd41 = data.get('scd41')
-
-        # Title
         self.draw.text((5, 2), "Temperature & Humidity", font=self.fonts['small'], fill=(200, 200, 200))
 
         y = 22
-
-        # SCD41 readings
-        if scd41:
-            self.draw.text((5, y), "SCD41:", font=self.fonts['tiny'], fill=(100, 100, 100))
-            y += 12
-            self.draw.text((10, y), f"{scd41.temperature:.1f}°C", font=self.fonts['medium'], fill=(255, 150, 0))
-            self.draw.text((90, y), f"{scd41.humidity:.0f}%", font=self.fonts['medium'], fill=(100, 200, 255))
-            y += 20
-
-        # Enviro+ readings
-        if enviro and enviro.temperature is not None:
-            self.draw.text((5, y), "Enviro:", font=self.fonts['tiny'], fill=(100, 100, 100))
-            y += 12
-            self.draw.text((10, y), f"{enviro.temperature:.1f}°C", font=self.fonts['medium'], fill=(255, 150, 0))
-            self.draw.text((90, y), f"{enviro.humidity:.0f}%", font=self.fonts['medium'], fill=(100, 200, 255))
+        for label, source in (("SCD41:", data.get("scd41")), ("Enviro:", data.get("enviro"))):
+            if not source or not (_valid(source.temperature) or _valid(source.humidity)):
+                continue
+            self.draw.text((5, y), label, font=self.fonts['tiny'], fill=(100, 100, 100))
+            temp = _text(source.temperature, "°C", 1)
+            humidity = _text(source.humidity, "%")
+            self.draw.text((10, y + 12), temp, font=self.fonts['medium'], fill=(255, 150, 0))
+            self.draw.text((90, y + 12), humidity, font=self.fonts['medium'], fill=(100, 200, 255))
+            y += 32
 
     def _render_pm(self, data: dict[str, Any]):
         """Render particulate matter screen"""
         self.clear()
 
         pms = data.get('pms5003')
-        if not pms or pms.pm25 is None:
-            self.draw.text((5, 2), "Particulate Matter", font=self.fonts['small'], fill=(200, 200, 200))
-            self.draw.text((10, 30), "No PM data", font=self.fonts['small'], fill=(255, 0, 0))
-            return
-
         # Title
         self.draw.text((5, 2), "Particulate Matter", font=self.fonts['small'], fill=(200, 200, 200))
 
         # Show data age if available
-        if pms.pm_timestamp is not None:
+        if _valid(pms.pm_timestamp):
             age_seconds = time.time() - pms.pm_timestamp
             if age_seconds < 60:
                 age_text = "Live"
@@ -260,9 +265,9 @@ class DisplayManager:
 
         # PM1 and PM10 (smaller)
         y = 64
-        if pms.pm1 is not None:
+        if _valid(pms.pm1):
             self.draw.text((5, y), f"PM1: {pms.pm1:.0f}", font=self.fonts['tiny'], fill=(100, 100, 100))
-        if pms.pm10 is not None:
+        if _valid(pms.pm10):
             self.draw.text((85, y), f"PM10: {pms.pm10:.0f}", font=self.fonts['tiny'], fill=(100, 100, 100))
 
     def _render_gas(self, data: dict[str, Any]):
@@ -274,16 +279,14 @@ class DisplayManager:
         # Title
         self.draw.text((5, 2), "Gas Sensors", font=self.fonts['small'], fill=(200, 200, 200))
 
-        if not enviro or enviro.oxidising is None:
-            self.draw.text((10, 30), "No gas data", font=self.fonts['small'], fill=(255, 0, 0))
-            return
-
-        y = 22
-        self.draw.text((5, y), f"Oxidising: {enviro.oxidising:.0f} Ω", font=self.fonts['small'], fill=(255, 150, 0))
-        y += 18
-        self.draw.text((5, y), f"Reducing:  {enviro.reducing:.0f} Ω", font=self.fonts['small'], fill=(100, 200, 255))
-        y += 18
-        self.draw.text((5, y), f"NH3:       {enviro.nh3:.0f} Ω", font=self.fonts['small'], fill=(150, 255, 150))
+        rows = (
+            ("Oxidising", enviro.oxidising, (255, 150, 0)),
+            ("Reducing", enviro.reducing, (100, 200, 255)),
+            ("NH3", enviro.nh3, (150, 255, 150)),
+        )
+        for index, (label, value, colour) in enumerate(rows):
+            text = f"{label}: {_text(value, ' Ω')}"
+            self.draw.text((5, 22 + index * 18), text, font=self.fonts['small'], fill=colour)
 
     def _render_baro(self, data: dict[str, Any]):
         """Render weather/pressure screen"""
@@ -294,16 +297,12 @@ class DisplayManager:
         # Title
         self.draw.text((5, 2), "Weather", font=self.fonts['small'], fill=(200, 200, 200))
 
-        if not enviro or enviro.pressure is None:
-            self.draw.text((10, 30), "No data", font=self.fonts['small'], fill=(255, 0, 0))
-            return
-
         # Pressure (large)
-        self.draw.text((10, 25), f"{enviro.pressure:.0f}", font=self.fonts['large'], fill=(255, 255, 255))
+        self.draw.text((10, 25), _text(enviro.pressure), font=self.fonts['large'], fill=(255, 255, 255))
         self.draw.text((100, 32), "hPa", font=self.fonts['small'], fill=(150, 150, 150))
 
         # Light level
-        if enviro.lux is not None:
+        if _valid(enviro.lux):
             self.draw.text((5, 58), f"Light: {enviro.lux:.0f} lux", font=self.fonts['tiny'], fill=(200, 200, 100))
 
     def _render_summary(self, data: dict[str, Any]):
@@ -311,7 +310,6 @@ class DisplayManager:
         self.clear()
 
         scd41 = data.get('scd41')
-        # enviro = data.get('enviro')
         pms = data.get('pms5003')
 
         # Title
@@ -320,23 +318,23 @@ class DisplayManager:
         y = 18
 
         # CO2
-        if scd41:
+        if scd41 and _valid(scd41.co2):
             color = self._get_co2_color(scd41.co2)
             self.draw.text((5, y), f"CO2: {scd41.co2}ppm", font=self.fonts['small'], fill=color)
             y += 14
 
         # Temperature
-        if scd41:
+        if scd41 and _valid(scd41.temperature):
             self.draw.text((5, y), f"Temp: {scd41.temperature:.1f}°C", font=self.fonts['tiny'], fill=(255, 150, 0))
             y += 11
 
         # Humidity
-        if scd41:
+        if scd41 and _valid(scd41.humidity):
             self.draw.text((5, y), f"RH: {scd41.humidity:.0f}%", font=self.fonts['tiny'], fill=(100, 200, 255))
             y += 11
 
         # PM2.5
-        if pms and pms.pm25 is not None:
+        if pms and _valid(pms.pm25):
             pm_color = (0, 255, 0) if pms.pm25 < 12 else (255, 255, 0) if pms.pm25 < 35 else (255, 0, 0)
             self.draw.text((5, y), f"PM2.5: {pms.pm25:.0f} μg/m³", font=self.fonts['tiny'], fill=pm_color)
 

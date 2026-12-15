@@ -63,6 +63,7 @@ class DisplayTests(unittest.TestCase):
     def test_empty_screen_list(self):
         """An empty list should leave the LCD alone."""
         self.display.screens = []
+        self.display.next_screen()
         self.display.update({})
         self.display.disp.display.assert_not_called()
 
@@ -70,7 +71,9 @@ class DisplayTests(unittest.TestCase):
         """Exercise actual format strings without needing an LCD."""
         cases = [
             ("temp", SimpleNamespace(temperature=21.5, humidity=None), "21.5"),
+            ("temp", SimpleNamespace(temperature=float("nan"), humidity=0), "0%"),
             ("gas", SimpleNamespace(oxidising=1000, reducing=None, nh3=3000), "3000"),
+            ("gas", SimpleNamespace(oxidising=None, reducing=2000, nh3=float("inf")), "2000"),
         ]
         for screen, env, expected in cases:
             with self.subTest(screen=screen):
@@ -79,3 +82,4 @@ class DisplayTests(unittest.TestCase):
                 self.display.update({"enviro": env})
                 labels = [message.args[1] for message in self.display.draw.text.call_args_list]
                 self.assertTrue(any(expected in label for label in labels), labels)
+                self.assertNotRegex(" ".join(labels).lower(), "nan|inf|none")

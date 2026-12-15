@@ -29,13 +29,13 @@ Keep the failing tests active during the fixes. Preserve zero readings, negative
 
 **Verified locally.** All 19 sensor tests passed, with 37 of 45 passing overall. Separate checks used the real SCD41, PMS5003 and Enviro+ libraries with simulated hardware. Verify actual I/O delays and recovery on the Pi after 2.2d-e.
 
-## Phase 2.2d - logging and MQTT
+## Phase 2.2d-e - partial readings
 
-Logging uses placeholders for missing or non-finite readings. MQTT publishes valid measurements independently.
+**Verified locally.** All 46 tests passed. Logging and the LCD use placeholders for missing or non-finite values. MQTT omits invalid measurements while publishing valid neighbours. The LCD searches at most one rotation before showing "No data". A separate Pillow check rendered 30 frames across six screens with a simulated LCD.
 
 ## Next steps
 
-1. **Phase 2.2e** - Skip unavailable screens and preserve valid readings on the LCD.
+1. Review the 2.2c-e diff and, with approval, push to `v2` and verify GitHub Actions.
 2. Confirm which revision is on the Pi. With approval, deploy and test cold boot, sensor recovery and a broker outage. Check fresh Home Assistant readings, availability, discovery and uninterrupted LCD operation. The current `install.sh` downloads the tip of `v2`, even from a tagged checkout.
 3. **Phase 2.3** - Test display rotation independently of measurement timing with a fake clock. Review rendered image previews and check the LCD.
 4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.
