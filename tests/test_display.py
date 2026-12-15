@@ -36,11 +36,28 @@ class DisplayTests(unittest.TestCase):
                 labels = [call.args[1] for call in self.display.draw.text.call_args_list]
                 self.assertIn(expected, labels)
 
-    def test_one_advance_per_approach(self):
-        """A held hand, noisy readings or a missing sample must not repeat a gesture."""
-        values = [0, 1600, 1800, 1400, None, 1600, 300, 1600]
-        turns = [i for i, value in enumerate(values) if self.display.hand_approached(value)]
-        self.assertEqual(turns, [1, 7])
+    def test_one_advance_per_withdrawal(self):
+        """Ignore a held hand and readings between the two thresholds."""
+        values = [0, 1600, 1800, 1400, 600, 300, 0, 1600, 0]
+        turns = [i for i, value in enumerate(values) if self.display.hand_withdrawn(value)]
+        self.assertEqual(turns, [5, 8])
+
+    def test_failed_proximity_read_cancels_hold_without_a_gesture(self):
+        """Automatic rotation must remain usable if the light sensor fails."""
+        self.display.hand_withdrawn(1800)
+        self.assertTrue(self.display.hand_near)
+        self.assertFalse(self.display.hand_withdrawn(None))
+        self.assertFalse(self.display.hand_near)
+        self.assertFalse(self.display.hand_withdrawn(0))
+
+    def test_held_screen_keeps_its_place_when_data_disappears(self):
+        """Do not jump to the barometer if the held CO2 screen loses data."""
+        self.display.hand_withdrawn(1800)
+        self.display.update({"enviro": SimpleNamespace(pressure=1001)})
+        self.assertEqual(self.display.current_screen, 0)
+        self.display._render_baro.assert_not_called()
+        self.display.update({"scd41": SimpleNamespace(co2=701)})
+        self.display._render_co2.assert_called_once()
 
     def test_available_screen_is_shown(self):
         """A valid CO2 reading should keep the first screen selected."""

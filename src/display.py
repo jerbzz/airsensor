@@ -116,17 +116,24 @@ class DisplayManager:
         """Clear the display"""
         self.draw.rectangle((0, 0, WIDTH, HEIGHT), (0, 0, 0))
 
+    def _select_screen(self, data):
+        """Keep a held screen selected even if its readings disappear."""
+        for _ in self.screens:
+            name = self.screens[self.current_screen]
+            if self._is_screen_available(name, data):
+                return name
+            if self.hand_near:
+                break
+            self.next_screen()
+        return None
+
     def update(self, data: dict[str, Any]):
         """Update display with current sensor data"""
         if not self.disp or not self.screens:
             return
 
-        for _ in self.screens:
-            screen_name = self.screens[self.current_screen]
-            if self._is_screen_available(screen_name, data):
-                break
-            self.next_screen()
-        else:
+        screen_name = self._select_screen(data)
+        if screen_name is None:
             self.clear()
             self.draw.text((10, 30), "No data", font=self.fonts["small"], fill=(200, 200, 200))
             self.disp.display(self.img)
@@ -171,14 +178,14 @@ class DisplayManager:
                     or (pm is not None and _valid(pm.pm25)))
         return False
 
-    def hand_approached(self, proximity: int | None) -> bool:
-        """Advance once per approach. Require a clear withdrawal before rearming."""
+    def hand_withdrawn(self, proximity: int | None) -> bool:
+        """Hold on approach and advance only on a confirmed withdrawal."""
         if proximity is None:
-            return False
-        if proximity < self.PROXIMITY_FAR:
-            self.hand_near = False
-        if proximity > self.PROXIMITY_NEAR and not self.hand_near:
+            self.hand_near = False  # Resume automatic rotation after a sensor fault.
+        elif proximity > self.PROXIMITY_NEAR:
             self.hand_near = True
+        elif self.hand_near and proximity < self.PROXIMITY_FAR:
+            self.hand_near = False
             return True
         return False
 

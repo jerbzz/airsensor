@@ -151,7 +151,7 @@ The `broker` address is your **MQTT broker**, which could be:
 
 ## Display Screens
 
-The LCD advances every `display.cycle_time` seconds (default 10). With multiple screens configured, bring a hand close to the LTR559 to advance once. Move it away before trying again. Each gesture restarts the timer. Sensor publication keeps its own schedule.
+The LCD advances every `display.cycle_time` seconds (default 10). With multiple screens configured, hold a hand over the LTR559 to keep the current screen visible. Move your hand away to advance one screen and restart the timer. Sensor publication keeps its own schedule.
 
 The LCD skips screens without usable readings:
 

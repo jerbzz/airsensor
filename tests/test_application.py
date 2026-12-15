@@ -41,7 +41,7 @@ class ApplicationTests(SensorTestCase):
         self.app.config = {}
         self.app.firstcycle = False
         self.app.stopping = Event()
-        self.app.display = Mock()
+        self.app.display = Mock(hand_near=False)
         self.app.mqtt = make_mqtt()
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
 
@@ -201,20 +201,26 @@ class ApplicationTests(SensorTestCase):
         self.app.mqtt.publish_data.assert_not_called()
         self.app.display.update.assert_not_called()
 
-    def test_gesture_resets_rotation_without_republishing(self):
+    def test_hold_past_deadline_then_advance_on_withdrawal(self):
         """Advance during a pending read and allow a full interval on the new screen."""
         self.app.sensors = Mock()
         self.app.display_cycle_time = 5
         self.app.update_interval = 4
         self.app.mqtt = Mock()
-        self.app.display.hand_approached.side_effect = lambda distance: distance > 1500
+        with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
+            from src.display import DisplayManager
+
+        with patch.object(DisplayManager, "_initialise"):
+            self.app.display = DisplayManager({"screens": ["co2", "baro"]})
+        self.app.display.update = Mock()
+        self.app.display.next_screen = Mock()
         now = 0
         blocked = Future()
 
         def submit(read):
             result = Future()
             if read == self.app.sensors.read_inputs:
-                result.set_result(sensors.EnviroData(proximity=1800 if now == 4 else 0))
+                result.set_result(sensors.EnviroData(proximity=1800 if 2 <= now < 8 else 0))
             elif now == 0:
                 result.set_result({"timestamp": 0})
             else:
@@ -224,7 +230,7 @@ class ApplicationTests(SensorTestCase):
         def advance(_):
             nonlocal now
             now += 1
-            if now == 11:
+            if now == 15:
                 self.app.stopping.set()
 
         turns = []
@@ -234,6 +240,6 @@ class ApplicationTests(SensorTestCase):
         with (patch.object(self.main.time, "monotonic", side_effect=lambda: now),
               patch.object(self.app.stopping, "wait", side_effect=advance)):
             self.app._run_loop(executor)
-        self.assertEqual(turns, [5, 10])
+        self.assertEqual(turns, [9, 14])
         self.app.mqtt.publish_data.assert_called_once_with({"timestamp": 0})
         self.assertEqual(executor.submit.call_args_list.count(call(self.app._read_sensors)), 2)

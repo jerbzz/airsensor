@@ -166,8 +166,8 @@ class Airsensor:
                     next_screen = now + self.display_cycle_time
 
             if next_screen is not None:
-                gesture = controls is not None and self.display.hand_approached(controls.proximity)
-                if gesture or now >= next_screen:
+                withdrawn = controls is not None and self.display.hand_withdrawn(controls.proximity)
+                if withdrawn or (not self.display.hand_near and now >= next_screen):
                     self.display.next_screen()
                     next_screen = now + self.display_cycle_time
                     if sample is None:
