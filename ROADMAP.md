@@ -35,12 +35,12 @@ Keep the failing tests active during the fixes. Preserve zero readings, negative
 
 ## Phase 2.2f - software version reporting
 
-Log the startup version and publish it on each MQTT connection as retained `<base_topic>/version` and Home Assistant `sw_version`. Local checks covered Git checkouts and archives. Verify the GitHub archive stamp and Home Assistant device information on the Pi.
+Home Assistant reported `v2-dev (5d2b00c)` and all 13 sensor entities from the Pi. The startup announcement now uses standard output so the journal can capture it at any log level. MQTT publishes the version on each connection as retained `<base_topic>/version` and Home Assistant `sw_version`.
 
 ## Next steps
 
-1. Verify the optional [development checkout](README.md#optional-development-checkout-on-the-pi) on the Pi. A local simulation passed the fast-forward update, startup version and switch back to installed code. Check the real systemd override and rollback on hardware.
-2. Confirm which revision is on the Pi. With approval, deploy and test cold boot, sensor recovery and a broker outage. Check fresh Home Assistant readings, availability, discovery and uninterrupted LCD operation. The current `install.sh` downloads the tip of `v2`, even from a tagged checkout.
+1. Verify a fast-forward update of the [development checkout](README.md#optional-development-checkout-on-the-pi) on the Pi. Compare the journal announcement with Home Assistant. Check rollback and the GitHub archive stamp on the next full install.
+2. Test cold boot, sensor recovery and a broker outage on the Pi. Check fresh Home Assistant readings, availability, discovery and uninterrupted LCD operation.
 3. **Phase 2.3** - Test display rotation independently of measurement timing with a fake clock. Review rendered image previews and check the LCD.
 4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.
 5. **Phase 2.4b** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.

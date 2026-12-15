@@ -87,7 +87,7 @@ class Airsensor:
     def initialise(self):
         """Initialise all components"""
         version = software_version()
-        logger.info("Starting Airsensor %s", version)
+        print(f"Starting Airsensor {version}", flush=True)
 
         try:
             # Initialise display

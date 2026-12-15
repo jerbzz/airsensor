@@ -103,7 +103,8 @@ mqtt:
 
 **Software version**
 
-At startup Airsensor logs its version. On each MQTT connection it publishes
+At startup Airsensor prints its version to standard output so it appears in
+the systemd journal even at the default `WARNING` level. On each MQTT connection it publishes
 the same value to `<base_topic>/version` (retained) and includes it in Home
 Assistant device information when discovery is enabled. Check availability
 alongside the version because retained messages survive a disconnect.

@@ -1,8 +1,9 @@
 """Check handover of partial measurements between application components."""
 
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from dataclasses import dataclass
+from io import StringIO
 from unittest.mock import Mock, patch
 
 from src import mqtt_manager
@@ -30,15 +31,26 @@ class ApplicationTests(SensorTestCase):
         # main.py imports these modules by their unqualified names and edits sys.path.
         modules = {"sensors": sensors, "mqtt_manager": mqtt_manager, "display": Mock(), "yaml": Mock()}
         with patch.dict(sys.modules, modules), patch.object(sys, "path", sys.path.copy()):
-            from src.main import Airsensor
+            from src import main
 
+        self.main = main
         self.client = mock_client(self)
-        self.app = Airsensor.__new__(Airsensor)
+        self.app = main.Airsensor.__new__(main.Airsensor)
         self.app.config = {}
         self.app.firstcycle = False
         self.app.display = Mock()
         self.app.mqtt = make_mqtt()
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
+
+    def test_startup_announces_version_at_warning_level(self):
+        """The service journal should get one version line even with INFO disabled."""
+        self.app.config = {"display": {"enabled": False}, "mqtt": {"enabled": False}}
+        with (patch.object(self.main, "software_version", return_value="v2.0.0"),
+              patch.object(self.main, "SensorManager"),
+              self.assertNoLogs(self.main.logger, level="WARNING"),
+              redirect_stdout(StringIO()) as output):
+            self.app.initialise()
+        self.assertEqual(output.getvalue(), "Starting Airsensor v2.0.0\n")
 
     def cycle(self):
         """Capture display input and MQTT output for just one update."""
