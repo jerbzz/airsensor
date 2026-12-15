@@ -22,13 +22,14 @@ class DisplayTests(unittest.TestCase):
         self.display._render_pm = Mock()
         self.display._render_baro = Mock()
 
-    def test_cached_pm_shows_age_even_in_first_minute(self):
+    def test_pm_age_advances_in_seconds(self):
         """Inspect the LCD text without comparing fonts or pixels."""
         del self.display._render_pm  # Use the real renderer for this test.
         self.display.clear = Mock()
         self.display.fonts["large"] = Mock()
         sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, pm_timestamp=1000, cached=True)
-        for cached, age, expected in ((True, 10, "10s"), (False, 10, "10s"), (False, 0, "Live")):
+        for cached, age, expected in ((True, 10, "10s"), (False, 10, "10s"),
+                                      (False, 0, "Live"), (True, 181, "3:01")):
             sample.cached = cached
             with self.subTest(cached=cached, age=age), patch("time.time", return_value=1000 + age):
                 self.display.draw.text.reset_mock()

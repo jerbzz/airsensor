@@ -274,8 +274,8 @@ class DisplayManager:
                 age_text = f"{int(age_seconds)}s"
                 age_color = (255, 255, 0)
             else:
-                age_minutes = int(age_seconds / 60)
-                age_text = f"{age_minutes}m"
+                minutes, seconds = divmod(int(age_seconds), 60)
+                age_text = f"{minutes}:{seconds:02d}"
                 age_color = (150, 150, 150)
 
             self.draw.text((130, 2), age_text, font=self.fonts['tiny'], fill=age_color)
