@@ -1,5 +1,8 @@
 # Enviro+ Airsensor
 
+[![Unit tests](https://github.com/jerbzz/airsensor/actions/workflows/tests.yml/badge.svg?branch=v2)](https://github.com/jerbzz/airsensor/actions/workflows/tests.yml?query=branch%3Av2)
+[![Pylint](https://github.com/jerbzz/airsensor/actions/workflows/pylint.yml/badge.svg?branch=v2)](https://github.com/jerbzz/airsensor/actions/workflows/pylint.yml?query=branch%3Av2)
+
 A system to collect data from the Pimoroni Enviro+ and deliver it to HomeAssistant.
 
 ## Features
