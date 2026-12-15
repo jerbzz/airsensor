@@ -1,10 +1,12 @@
 """Check handover of partial measurements between application components."""
 
 import sys
+from concurrent.futures import Future
 from contextlib import ExitStack, redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
-from unittest.mock import Mock, patch
+from threading import Event
+from unittest.mock import Mock, call, patch
 
 from src import mqtt_manager
 from tests.mqtt_support import make_mqtt, mock_client, published_messages
@@ -38,6 +40,7 @@ class ApplicationTests(SensorTestCase):
         self.app = main.Airsensor.__new__(main.Airsensor)
         self.app.config = {}
         self.app.firstcycle = False
+        self.app.stopping = Event()
         self.app.display = Mock()
         self.app.mqtt = make_mqtt()
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
@@ -56,7 +59,7 @@ class ApplicationTests(SensorTestCase):
         """Capture display input and MQTT output for just one update."""
         self.client.publish.reset_mock()
         self.app.display.update.reset_mock()
-        self.app._update_cycle()
+        self.app._update_cycle(self.app._read_sensors())
         self.app.display.update.assert_called_once()
         data = self.app.display.update.call_args.args[0]
         messages = published_messages(self.client)
@@ -143,7 +146,57 @@ class ApplicationTests(SensorTestCase):
         """The second startup read can arrive during the first sleep period."""
         self.app.firstcycle = True
         self.app.sensors = sensors.SensorManager({"pms5003": {"pm_warmup_time": 0}})
-        with patch.object(self.main.time, "sleep"):
+        with patch.object(self.app.stopping, "wait", return_value=False):
             _, published = self.cycle()
         self.assertEqual(published["pm25"], 7)
         self.assertNotIn("pm25", self.cycle()[1])
+
+    def test_rotation_continues_during_slow_read(self):
+        """A slow second sample must not stall the LCD or repeat MQTT messages."""
+        self.app.update_interval = 20
+        self.app.display_cycle_time = 5
+        self.app.sensors = self.manager()
+        self.app.mqtt = Mock()
+        first, slow = Future(), Future()
+        first.set_result({"timestamp": 0})
+        now = 0
+
+        def advance(_):
+            nonlocal now
+            now += 1
+            if now == 27:
+                slow.set_result({"timestamp": 27})
+            if now == 32:
+                self.app.stopping.set()
+
+        frames = []
+        self.app.display.update.side_effect = lambda data: frames.append((now, data["timestamp"]))
+        executor = Mock()
+        executor.submit.side_effect = [first, slow]
+        with (patch.object(self.main.time, "monotonic", side_effect=lambda: now),
+              patch.object(self.app.stopping, "wait", side_effect=advance)):
+            self.app._run_loop(executor)
+
+        self.assertEqual(frames, [(1, 0), (6, 0), (11, 0), (16, 0), (21, 0), (26, 0), (27, 27), (31, 27)])
+        self.assertEqual(self.app.display.next_screen.call_count, 6)
+        self.assertEqual(executor.submit.call_count, 2)
+        self.assertEqual(self.app.mqtt.publish_data.call_args_list, [call(first.result()), call(slow.result())])
+
+    def test_shutdown_during_warmup_leaves_outputs_alone(self):
+        """Stop the real worker after the initial read without waiting ten seconds."""
+        self.app.firstcycle = True
+        self.app.update_interval = 20
+        self.app.display_cycle_time = 10
+        self.app.sensors = Mock(inputs=None)
+        self.app.mqtt = Mock()
+
+        def shutdown():
+            self.app.stopping.set()
+            return {"pms5003": None}
+
+        self.app.sensors.read_all.side_effect = shutdown
+        self.app.run()
+        self.app.sensors.read_all.assert_called_once()
+        self.app.sensors.close.assert_called_once()
+        self.app.mqtt.publish_data.assert_not_called()
+        self.app.display.update.assert_not_called()

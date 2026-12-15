@@ -9,8 +9,11 @@ import sys
 import time
 import signal
 import logging
+from collections.abc import Callable
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from math import isfinite
 from pathlib import Path
+from threading import Event
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -23,12 +26,36 @@ from version import software_version
 
 logger = logging.getLogger(__name__)
 
+
+class SamplingSchedule:
+    """Keep at most one read in flight for a group of sensors."""
+
+    def __init__(self, read: Callable, interval: float):
+        self.read = read
+        self.interval = interval
+        self.next_read = 0
+        self.pending: Future | None = None
+
+    def poll(self, executor: Executor, now: float):
+        """Return a completed sample once, without waiting for hardware."""
+        sample = None
+        if self.pending is not None and self.pending.done():
+            sample = self.pending.result()
+            self.pending = None
+        if self.pending is None and now >= self.next_read:
+            self.pending = executor.submit(self.read)
+            self.next_read = now + self.interval
+        return sample
+
+
 class Airsensor:
     """Main application class"""
 
+    INPUT_INTERVAL = 0.1
+
     def __init__(self, config_path: str = "config/config.yaml"):
         self.config = self._load_config(config_path)
-        self.running = False
+        self.stopping = Event()
         self.firstcycle = True
 
         # Components
@@ -39,8 +66,6 @@ class Airsensor:
         # Timing
         self.update_interval = self.config['general']['update_interval']
         self.display_cycle_time = self.config['display']['cycle_time']
-        self.last_update = 0
-        self.last_display_cycle = 0
 
         # Setup logging
         self._setup_logging()
@@ -82,7 +107,7 @@ class Airsensor:
     def _signal_handler(self, signum, frame):
         """Handle shutdown signals"""
         logger.info(f"Received signal {signum}, shutting down...")
-        self.stop()
+        self.stopping.set()
 
     def initialise(self):
         """Initialise all components"""
@@ -111,51 +136,62 @@ class Airsensor:
             raise
 
     def run(self):
-        """Main application loop"""
-        self.running = True
-
-        logger.info("Starting main loop...")
-        logger.info(f"Update interval: {self.update_interval}s")
-        logger.info(f"Display cycle time: {self.display_cycle_time}s")
-
+        """Finish any active read before closing the hardware."""
+        logger.info("Reading sensors every %ss, rotating the LCD every %ss",
+                    self.update_interval, self.display_cycle_time)
         try:
-            while self.running:
-                current_time = time.time()
-
-                # Read sensors and update display
-                if current_time - self.last_update >= self.update_interval:
-                    self._update_cycle()
-                    self.last_update = current_time
-
-                # Cycle display screens
-                if self.display and (current_time - self.last_display_cycle >= self.display_cycle_time):
-                    self.display.next_screen()
-                    self.last_display_cycle = current_time
-
-                # Small sleep to prevent CPU spinning
-                time.sleep(0.1)
-
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                self._run_loop(executor)
         except KeyboardInterrupt:
             logger.info("Keyboard interrupt received")
-        except Exception as e:
-            logger.error(f"Error in main loop: {e}", exc_info=True)
         finally:
             self.stop()
 
-    def _update_cycle(self):
-        """Single update cycle - read sensors, update display, publish data"""
+    def _run_loop(self, executor: Executor):
+        """Rotate on a timer, and publish only new measurement cycles."""
+        readings = SamplingSchedule(self._read_sensors, self.update_interval)
+        next_screen = None
+        latest = None
+
+        while not self.stopping.is_set():
+            now = time.monotonic()
+            sample = readings.poll(executor, now)
+            if sample is not None:
+                latest = sample
+                if self.display and next_screen is None:
+                    next_screen = now + self.display_cycle_time
+
+            if next_screen is not None:
+                if now >= next_screen:
+                    self.display.next_screen()
+                    next_screen = now + self.display_cycle_time
+                    if sample is None:
+                        self.display.update(latest)
+
+            if sample is not None:
+                self._update_cycle(sample)
+
+            self.stopping.wait(self.INPUT_INTERVAL)
+
+    def _read_sensors(self):
+        """Collect a complete sample on a worker thread."""
         data = self.sensors.read_all()
 
         if self.firstcycle:
             logger.info("Waiting 10 seconds on first cycle for sensors to stabilise...")
             first_pm = data["pms5003"]
-            time.sleep(10)
+            if self.stopping.wait(10):
+                return None
             data = self.sensors.read_all()
             # A short warm-up can put the PMS5003 back to sleep before the second read.
             if first_pm and not first_pm.cached and data["pms5003"] and data["pms5003"].cached:
                 data["pms5003"] = first_pm
             self.firstcycle = False
 
+        return data
+
+    def _update_cycle(self, data):
+        """Send each new sample to the outputs once."""
         self._log_readings(data)
 
         # Update display
@@ -203,7 +239,7 @@ class Airsensor:
     def stop(self):
         """Clean shutdown"""
         logger.info("Shutting down...")
-        self.running = False
+        self.stopping.set()
 
         if self.sensors:
             self.sensors.close()
