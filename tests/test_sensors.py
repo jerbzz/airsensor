@@ -54,6 +54,19 @@ class SensorTests(SensorTestCase):
         self.assertEqual(sample.pm10, 12)
         self.assertEqual(sample.pm_timestamp, 1000)
 
+    def test_scd41_retains_a_sample_only_while_waiting_for_the_next_one(self):
+        """One-second polling must neither flicker nor hide a stalled sensor."""
+        manager = self.manager(scd=True)
+        driver = self.scd.return_value
+        driver.measure.side_effect = [(700, 23, 45, 1000), None, None, (720, 24, 46, 1011), OSError()]
+        first = manager.read_all()["scd41"]
+        self.clock.monotonic.return_value = 4
+        self.assertEqual(manager.read_all()["scd41"], first)
+        self.clock.monotonic.return_value = 10
+        self.assertIsNone(manager.read_all()["scd41"])
+        self.assertEqual(manager.read_all()["scd41"].co2, 720)
+        self.assertIsNone(manager.read_all()["scd41"])
+
     def test_scd41_not_ready_then_ready(self):
         """Waiting for the first sample must not trigger a restart."""
         manager = self.manager(scd=True)

@@ -113,6 +113,8 @@ class SCD41Sensor:
         from scd4x import SCD4X
 
         self.config = config
+        self.latest = None
+        self.valid_until = 0
         self.sensor = SCD4X(quiet=False)
         try:
             self.sensor.set_ambient_pressure(config.get("altitude", 0))
@@ -125,15 +127,18 @@ class SCD41Sensor:
         """Wait for the next cycle if the sensor is still preparing a sample."""
         sample = self.sensor.measure(blocking=False)
         if sample is None:
-            return None
+            return self.latest if time.monotonic() < self.valid_until else None
 
         co2, temperature, humidity, timestamp = sample
-        return SCD41Data(
+        self.latest = SCD41Data(
             co2=int(co2),
             temperature=round(temperature - self.config.get("temperature_offset", 4.0), 1),
             humidity=round(humidity, 1),
             timestamp=timestamp,
         )
+        # Allow two normal five-second cycles before discarding a stalled reading.
+        self.valid_until = time.monotonic() + 10
+        return self.latest
 
     def close(self):
         """Stop periodic measurements."""
@@ -308,24 +313,21 @@ class SensorManager:
         self.latest_inputs = self.inputs.read()
         return self.latest_inputs
 
-    def read_all(self) -> dict[str, Any]:
-        """Read all sensors and return combined data"""
-        data = {
-            'scd41': None,
-            'pms5003': None,
-            'enviro': None,
-            'timestamp': time.time()
+    def read_environment(self) -> dict[str, Any]:
+        """Read the board and check whether the SCD41 has a new sample."""
+        return {
+            "timestamp": time.time(),
+            "enviro": self.enviro.read(self.latest_inputs),
+            "scd41": self.scd41.read() if self.scd41 else None,
         }
 
-        data['enviro'] = self.enviro.read(self.latest_inputs)
+    def read_particles(self) -> dict[str, PMS5003Data | None]:
+        """A completed read with a missing sensor is distinct from a pending read."""
+        return {"pms5003": self.pms5003.read() if self.pms5003 else None}
 
-        if self.scd41:
-            data['scd41'] = self.scd41.read()
-
-        if self.pms5003:
-            data['pms5003'] = self.pms5003.read()
-
-        return data
+    def read_all(self) -> dict[str, Any]:
+        """Collect both groups synchronously."""
+        return self.read_environment() | self.read_particles()
 
     def close(self):
         """Clean shutdown of all sensors"""
