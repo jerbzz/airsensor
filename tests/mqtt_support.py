@@ -14,13 +14,13 @@ def mock_client(test):
     return client
 
 
-def make_mqtt(scd=True, pm=True, **settings):
+def make_mqtt(scd=True, pm=True, version="v2-dev (abc1234)", **settings):
     """Build a real manager with the selected add-ons."""
     return MQTTManager({
         "mqtt": {"base_topic": BASE_TOPIC, **settings},
         "scd41": {"enabled": scd},
         "pms5003": {"enabled": pm},
-    })
+    }, version)
 
 
 def published_messages(client):

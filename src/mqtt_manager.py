@@ -31,7 +31,8 @@ class Sensor:
 class MQTTManager:
     """Manages MQTT publishing to Home Assistant"""
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any], version: str = "unknown"):
+        self.version = version
         settings = config["mqtt"]
         self.base_topic = settings.get("base_topic", "airsensor")
         self.discovery_enabled = settings.get("discovery", True)
@@ -66,6 +67,7 @@ class MQTTManager:
 
         logger.info("Connected to MQTT broker")
         client.publish(self.availability_topic, "online", qos=1, retain=True)
+        client.publish(f"{self.base_topic}/version", self.version, qos=1, retain=True)
         if self.discovery_enabled:
             self._send_discovery()
 
@@ -109,6 +111,7 @@ class MQTTManager:
             "identifiers": [self.device_info.get("identifier", "airsensor_01")],
             "name": self.device_info.get("name", "Air Quality Sensor"),
             "manufacturer": self.device_info.get("manufacturer", "artyzan.net"),
+            "sw_version": self.version,
         }
 
         def availability(topic):

@@ -101,6 +101,18 @@ mqtt:
   temp_humidity_mode: scd41_primary  # See Temperature Modes section
 ```
 
+**Software version**
+
+At startup Airsensor logs its version. On each MQTT connection it publishes
+the same value to `<base_topic>/version` (retained) and includes it in Home
+Assistant device information when discovery is enabled. Check availability
+alongside the version because retained messages survive a disconnect.
+
+An exact release tag appears as `v2.0.0`. Otherwise the version includes the
+commit, for example `v2-dev (4424e91)`. Tracked local changes add `-dirty`.
+Git stamps `src/REVISION` when creating the source archive. If the revision
+cannot be determined, Airsensor reports `unknown` and continues running.
+
 **Temperature/Humidity Reporting:**
 
 You have TWO sensors measuring temp/humidity (SCD41 + BME280). Choose how to report them:

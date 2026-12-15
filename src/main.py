@@ -19,6 +19,7 @@ import yaml
 from sensors import SensorManager
 from display import DisplayManager
 from mqtt_manager import MQTTManager
+from version import software_version
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,8 @@ class Airsensor:
 
     def initialise(self):
         """Initialise all components"""
-        logger.info("Enviro+ Air Quality Sensor Service is starting...")
+        version = software_version()
+        logger.info("Starting Airsensor %s", version)
 
         try:
             # Initialise display
@@ -100,7 +102,7 @@ class Airsensor:
             # Initialise MQTT
             if self.config['mqtt']['enabled']:
                 logger.info("Initialising MQTT...")
-                self.mqtt = MQTTManager(self.config)
+                self.mqtt = MQTTManager(self.config, version)
 
             logger.info("Initialisation complete!")
 

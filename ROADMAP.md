@@ -31,11 +31,15 @@ Keep the failing tests active during the fixes. Preserve zero readings, negative
 
 ## Phase 2.2d-e - partial readings
 
-**Verified locally.** All 46 tests passed. Logging and the LCD use placeholders for missing or non-finite values. MQTT omits invalid measurements while publishing valid neighbours. The LCD searches at most one rotation before showing "No data". A separate Pillow check rendered 30 frames across six screens with a simulated LCD.
+**Verified locally and on GitHub at `4424e91`.** All 46 tests passed and GitHub Pylint scored 9.20/10. Logging and the LCD use placeholders for missing or non-finite values. MQTT omits invalid measurements while publishing valid neighbours. The LCD searches at most one rotation before showing "No data". A separate Pillow check rendered 30 frames across six screens with a simulated LCD.
+
+## Phase 2.2f - software version reporting
+
+Log the startup version and publish it on each MQTT connection as retained `<base_topic>/version` and Home Assistant `sw_version`. Local checks covered Git checkouts and archives. Verify the GitHub archive stamp and Home Assistant device information on the Pi.
 
 ## Next steps
 
-1. Review the 2.2c-e diff and, with approval, push to `v2` and verify GitHub Actions.
+1. Check the reported version against the deployed revision after the next update.
 2. Confirm which revision is on the Pi. With approval, deploy and test cold boot, sensor recovery and a broker outage. Check fresh Home Assistant readings, availability, discovery and uninterrupted LCD operation. The current `install.sh` downloads the tip of `v2`, even from a tagged checkout.
 3. **Phase 2.3** - Test display rotation independently of measurement timing with a fake clock. Review rendered image previews and check the LCD.
 4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.

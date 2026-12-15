@@ -52,6 +52,7 @@ class MQTTTests(unittest.TestCase):
                         self.assertEqual(entity["unique_id"], topic.split("/")[2])
                         self.assertEqual(entity["state_class"], "measurement")
                         self.assertEqual(entity["device"]["identifiers"], ["airsensor_01"])
+                        self.assertEqual(entity["device"]["sw_version"], "v2-dev (abc1234)")
 
     def test_diagnostic_id_and_custom_topics(self):
         """Keep the original BME280 ID even though its topic uses a longer name."""
@@ -60,7 +61,8 @@ class MQTTTests(unittest.TestCase):
         sensor = self.discovery()["ha/sensor/airsensor_temp_diagnostic/config"]
         self.assertEqual(sensor["state_topic"], f"{BASE_TOPIC}/temperature_diagnostic")
         self.assertEqual(sensor["entity_category"], "diagnostic")
-        self.assertEqual(sensor["device"], {"identifiers": ["pi"], "name": "Example sensor", "manufacturer": "Example"})
+        self.assertEqual(sensor["device"], {"identifiers": ["pi"], "name": "Example sensor",
+                                            "manufacturer": "Example", "sw_version": "v2-dev (abc1234)"})
 
     def test_availability_depends_on_measurement_source(self):
         """Optional sensors require both device and sensor availability."""
@@ -94,8 +96,9 @@ class MQTTTests(unittest.TestCase):
         make_mqtt()
         self.connect()
         first = self.client.publish.call_args_list.copy()
-        self.assertEqual(len(first), 14)
+        self.assertEqual(len(first), 15)
         self.assertEqual(first[0], call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True))
+        self.assertIn(call(f"{BASE_TOPIC}/version", "v2-dev (abc1234)", qos=1, retain=True), first)
         self.client.publish.reset_mock()
         self.connect()
         self.assertEqual(self.client.publish.call_args_list, first)
@@ -115,9 +118,12 @@ class MQTTTests(unittest.TestCase):
 
     def test_manual_configuration_still_publishes(self):
         """Disabling discovery must leave state publishing active."""
-        manager = make_mqtt(discovery=False)
+        manager = make_mqtt(discovery=False, version="v2.0.0")
         self.connect()
-        self.client.publish.assert_called_once_with(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True)
+        self.assertEqual(self.client.publish.call_args_list, [
+            call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True),
+            call(f"{BASE_TOPIC}/version", "v2.0.0", qos=1, retain=True),
+        ])
         manager.publish_data({"scd41": SimpleNamespace(co2=700, temperature=21.23, humidity=45)})
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/co2", 700)
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 21.2)
