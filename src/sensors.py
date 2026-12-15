@@ -8,7 +8,7 @@ import time
 import logging
 from dataclasses import dataclass
 import RPi.GPIO as GPIO
-from typing import Optional, Dict, Any
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -28,35 +28,35 @@ class SCD41Data:
 class EnviroData:
     """Data from Enviro+ sensors"""
     # Temperature & Humidity (BME280)
-    temperature: Optional[float] = None  # °C
-    humidity: Optional[float] = None  # %
-    pressure: Optional[float] = None  # hPa
+    temperature: float | None = None  # °C
+    humidity: float | None = None  # %
+    pressure: float | None = None  # hPa
 
     # Gas Sensors (MICS6814)
-    oxidising: Optional[float] = None  # Ohms
-    reducing: Optional[float] = None  # Ohms
-    nh3: Optional[float] = None  # Ohms
+    oxidising: float | None = None  # Ohms
+    reducing: float | None = None  # Ohms
+    nh3: float | None = None  # Ohms
 
     # Light (LTR559)
-    lux: Optional[float] = None
-    proximity: Optional[int] = None
+    lux: float | None = None
+    proximity: int | None = None
 
     # Noise
-    noise_level: Optional[float] = None  # dB
+    noise_level: float | None = None  # dB
 
 @dataclass
 class PMS5003Data:
 
     # Particulate Matter
-    pm1: Optional[float] = None  # μg/m³
-    pm25: Optional[float] = None  # μg/m³
-    pm10: Optional[float] = None  # μg/m³
-    pm_timestamp: Optional[float] = None  # When PM data was last updated
+    pm1: float | None = None  # μg/m³
+    pm25: float | None = None  # μg/m³
+    pm10: float | None = None  # μg/m³
+    pm_timestamp: float | None = None  # When PM data was last updated
 
 class SCD41Sensor:
     """SCD41 CO2 Sensor Interface"""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         self.config = config
         self.sensor = None
         self._initialise()
@@ -93,7 +93,7 @@ class SCD41Sensor:
             logger.error(f"Failed to initialise SCD41: {e}")
             raise
 
-    def read(self) -> Optional[SCD41Data]:
+    def read(self) -> SCD41Data | None:
         """Read current data from SCD41"""
         if not self.sensor or not self.sensor.data_ready:
             return None
@@ -127,7 +127,7 @@ class SCD41Sensor:
 class PMS5003Sensor:
     """PMS5003 Particulate Sensor Interface with Sleep/Wake Management"""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         self.config = config
         self.pms5003 = None
         self.gpio_enabled = False
@@ -315,82 +315,80 @@ class PMS5003Sensor:
             self._sleep()
             logger.info("PM sensor closed")
 
-class EnviroSensor:
-    """Enviro+ Onboard Sensors - BME280, LTR559, MICS6814"""
+
+class BME280Sensor:
+    """Temperature, humidity and pressure on the Enviro+."""
 
     def __init__(self):
-        self.bme280 = None
-        self.gas = None
-        self.light = None
-        self._initialise()
+        from bme280 import BME280
+        from smbus2 import SMBus
 
-    def _initialise(self):
-        """Initialise Enviro+ sensors"""
-        logger.info("Initialising Enviro+ sensors...")
+        self.sensor = BME280(i2c_dev=SMBus(1))
 
-        # BME280 - Temperature, Humidity, Pressure
-        try:
-            from bme280 import BME280
-            from smbus2 import SMBus
+    def read_into(self, data: EnviroData) -> None:
+        """Keep completed measurements if a later read fails."""
+        data.temperature = round(self.sensor.get_temperature(), 1)
+        data.humidity = round(self.sensor.get_humidity(), 1)
+        data.pressure = round(self.sensor.get_pressure(), 1)
 
-            bus = SMBus(1)
-            self.bme280 = BME280(i2c_dev=bus)
-            logger.info("BME280 initialised (temp, humidity, pressure)")
-        except Exception as e:
-            logger.error(f"Failed to initialise BME280: {e}")
 
-        # MICS6814 - Gas Sensors
-        try:
-            from enviroplus import gas
-            self.gas = gas
-            logger.info("Gas sensors initialised")
-        except Exception as e:
-            logger.error(f"Failed to initialise gas sensors: {e}")
+class MICS6814Sensor:
+    """Gas resistance channels on the Enviro+."""
 
-        # LTR559 - Light and Proximity
-        try:
-            from ltr559 import LTR559
-            self.light = LTR559()
-            logger.info("LTR559 initialised (light, proximity)")
-        except Exception as e:
-            logger.error(f"Failed to initialise light sensor: {e}")
+    def __init__(self):
+        from enviroplus import gas
+
+        self.sensor = gas
+
+    def read_into(self, data: EnviroData) -> None:
+        """Record each resistance in ohms."""
+        gas = self.sensor.read_all()
+        data.oxidising = round(gas.oxidising, 0)
+        data.reducing = round(gas.reducing, 0)
+        data.nh3 = round(gas.nh3, 0)
+
+
+class LTR559Sensor:
+    """Ambient light and proximity on the Enviro+."""
+
+    def __init__(self):
+        from ltr559 import LTR559
+
+        self.sensor = LTR559()
+
+    def read_into(self, data: EnviroData) -> None:
+        """Record light in lux and the raw proximity value."""
+        data.lux = round(self.sensor.get_lux(), 1)
+        data.proximity = self.sensor.get_proximity()
+
+
+class EnviroSensor:
+    """Collect independent onboard readings into one Enviro+ sample."""
+
+    def __init__(self):
+        self.sensors = []
+        for sensor_factory in (BME280Sensor, MICS6814Sensor, LTR559Sensor):
+            try:
+                self.sensors.append(sensor_factory())
+                logger.info("%s initialised", sensor_factory.__name__)
+            except Exception as exc:
+                logger.error("Failed to initialise %s: %s", sensor_factory.__name__, exc)
 
     def read(self) -> EnviroData:
-        """Read all Enviro+ sensors"""
+        """Start a fresh sample so failed readings never reuse old values."""
         data = EnviroData()
-
-        # Read BME280
-        try:
-            data.temperature = round(self.bme280.get_temperature(), 1)
-            data.humidity = round(self.bme280.get_humidity(), 1)
-            data.pressure = round(self.bme280.get_pressure(), 1)
-        except Exception as e:
-            logger.error(f"Error reading BME280: {e}")
-
-        # Read Gas Sensors
-        if self.gas:
+        for sensor in self.sensors:
             try:
-                gas_data = self.gas.read_all()
-                data.oxidising = round(gas_data.oxidising, 0)
-                data.reducing = round(gas_data.reducing, 0)
-                data.nh3 = round(gas_data.nh3, 0)
-            except Exception as e:
-                logger.error(f"Error reading gas sensors: {e}")
-
-        # Read Light Sensor
-        if self.light:
-            try:
-                data.lux = round(self.light.get_lux(), 1)
-                data.proximity = self.light.get_proximity()
-            except Exception as e:
-                logger.error(f"Error reading light sensor: {e}")
-
+                sensor.read_into(data)
+            except Exception as exc:
+                logger.error("Error reading %s: %s", type(sensor).__name__, exc)
         return data
+
 
 class SensorManager:
     """Manages all sensors"""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         self.config = config
         self.scd41 = None
         self.pms5003 = None
@@ -405,7 +403,7 @@ class SensorManager:
 
         self.enviro = EnviroSensor()
 
-    def read_all(self) -> Dict[str, Any]:
+    def read_all(self) -> dict[str, Any]:
         """Read all sensors and return combined data"""
         data = {
             'scd41': None,

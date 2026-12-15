@@ -10,7 +10,6 @@ import time
 import signal
 import logging
 from pathlib import Path
-from typing import Optional
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -31,9 +30,9 @@ class Airsensor:
         self.firstcycle = True
 
         # Components
-        self.sensors: Optional[SensorManager] = None
-        self.display: Optional[DisplayManager] = None
-        self.mqtt: Optional[MQTTManager] = None
+        self.sensors: SensorManager | None = None
+        self.display: DisplayManager | None = None
+        self.mqtt: MQTTManager | None = None
 
         # Timing
         self.update_interval = self.config['general']['update_interval']

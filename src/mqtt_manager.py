@@ -7,7 +7,7 @@ Includes auto-discovery and clean data publishing
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any
 
 import paho.mqtt.client as mqtt
 
@@ -30,7 +30,7 @@ class Sensor:
 class MQTTManager:
     """Manages MQTT publishing to Home Assistant"""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         settings = config["mqtt"]
         self.base_topic = settings.get("base_topic", "airsensor")
         self.discovery_enabled = settings.get("discovery", True)
@@ -140,7 +140,7 @@ class MQTTManager:
             self.client.publish(topic, json.dumps(payload), retain=True)
             logger.debug("Sent discovery: %s", sensor.name)
 
-    def publish_data(self, data: Dict[str, Any]):
+    def publish_data(self, data: dict[str, Any]):
         """Publish sensor data to MQTT"""
         if not self.client.is_connected():
             logger.debug("Not connected to MQTT broker - skipping publish")

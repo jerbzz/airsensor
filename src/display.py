@@ -6,7 +6,7 @@ Clean, modular screen management
 
 import time
 import logging
-from typing import Dict, Any
+from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
 
@@ -20,7 +20,7 @@ HEIGHT = 80
 class DisplayManager:
     """Manages the Enviro+ ST7735 LCD display"""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: dict[str, Any]):
         self.config = config
         self.disp = None
         self.img = None
@@ -100,7 +100,7 @@ class DisplayManager:
         """Clear the display"""
         self.draw.rectangle((0, 0, WIDTH, HEIGHT), (0, 0, 0))
 
-    def update(self, data: Dict[str, Any]):
+    def update(self, data: dict[str, Any]):
         """Update display with current sensor data"""
         if not self.disp:
             return
@@ -131,7 +131,7 @@ class DisplayManager:
         # Display
         self.disp.display(self.img)
 
-    def _is_screen_available(self, screen_name: str, data: Dict[str, Any]) -> bool:
+    def _is_screen_available(self, screen_name: str, data: dict[str, Any]) -> bool:
         """Check if a screen can be displayed based on available sensor data"""
         scd41 = data.get('scd41')
         pms5003 = data.get('pms5003')
@@ -169,7 +169,7 @@ class DisplayManager:
 
         return "UNHEALTHY"
 
-    def _render_co2(self, data: Dict[str, Any]):
+    def _render_co2(self, data: dict[str, Any]):
         """Render main CO2 screen (large CO2 value)"""
         self.clear()
 
@@ -196,7 +196,7 @@ class DisplayManager:
         temp_text = f"{scd41.temperature:.1f}°C  {scd41.humidity:.0f}%"
         self.draw.text((80, 58), temp_text, font=self.fonts['tiny'], fill=(150, 150, 150))
 
-    def _render_temp(self, data: Dict[str, Any]):
+    def _render_temp(self, data: dict[str, Any]):
         """Render temperature/humidity screen"""
         self.clear()
 
@@ -223,7 +223,7 @@ class DisplayManager:
             self.draw.text((10, y), f"{enviro.temperature:.1f}°C", font=self.fonts['medium'], fill=(255, 150, 0))
             self.draw.text((90, y), f"{enviro.humidity:.0f}%", font=self.fonts['medium'], fill=(100, 200, 255))
 
-    def _render_pm(self, data: Dict[str, Any]):
+    def _render_pm(self, data: dict[str, Any]):
         """Render particulate matter screen"""
         self.clear()
 
@@ -265,7 +265,7 @@ class DisplayManager:
         if pms.pm10 is not None:
             self.draw.text((85, y), f"PM10: {pms.pm10:.0f}", font=self.fonts['tiny'], fill=(100, 100, 100))
 
-    def _render_gas(self, data: Dict[str, Any]):
+    def _render_gas(self, data: dict[str, Any]):
         """Render gas sensor screen"""
         self.clear()
 
@@ -285,7 +285,7 @@ class DisplayManager:
         y += 18
         self.draw.text((5, y), f"NH3:       {enviro.nh3:.0f} Ω", font=self.fonts['small'], fill=(150, 255, 150))
 
-    def _render_baro(self, data: Dict[str, Any]):
+    def _render_baro(self, data: dict[str, Any]):
         """Render weather/pressure screen"""
         self.clear()
 
@@ -306,7 +306,7 @@ class DisplayManager:
         if enviro.lux is not None:
             self.draw.text((5, 58), f"Light: {enviro.lux:.0f} lux", font=self.fonts['tiny'], fill=(200, 200, 100))
 
-    def _render_summary(self, data: Dict[str, Any]):
+    def _render_summary(self, data: dict[str, Any]):
         """Render all-in-one summary screen"""
         self.clear()
 
