@@ -1,8 +1,49 @@
 """Check which drivers start and how their failures interact."""
 
-from unittest.mock import PropertyMock
+import sys
+from unittest.mock import Mock, call, patch
 
-from tests.sensor_support import SensorTestCase
+from tests.sensor_support import SensorTestCase, sensors
+
+
+class ManagedSensorTests(SensorTestCase):
+    """Exercise retry timing without waiting for real hardware."""
+
+    def test_repeated_startup_failure_then_recovery(self):
+        """Log once per failed attempt and measure each delay from that attempt."""
+        driver = Mock()
+        driver.read.return_value = 0
+        factory = Mock(side_effect=[OSError("missing"), OSError("busy"), driver])
+        with self.assertLogs("src.sensors", level="WARNING") as logs:
+            sensor = sensors.ManagedSensor("example", factory)
+            for now in (0, 59, 60, 61, 119):
+                self.clock.monotonic.return_value = now
+                self.assertIsNone(sensor.read())
+                self.assertEqual(factory.call_count, 1 if now < 60 else 2)
+        self.assertEqual(len(logs.records), 2)
+        self.clock.monotonic.return_value = 120
+        self.assertEqual(sensor.read(), 0)
+        self.assertEqual(sensor.read(), 0)
+        self.assertEqual(factory.call_count, 3)
+        self.clock.sleep.assert_not_called()
+
+    def test_read_failure_replaces_only_the_failed_instance(self):
+        """Release a failed driver before reopening it, even if cleanup fails."""
+        first, second = Mock(), Mock()
+        first.read.side_effect = [12, OSError("disconnected")]
+        first.close.side_effect = OSError("already disconnected")
+        second.read.return_value = 15
+        sensor = sensors.ManagedSensor("example", Mock(side_effect=[first, second]))
+        self.assertEqual(sensor.read(), 12)
+        self.clock.monotonic.return_value = 10
+        self.assertIsNone(sensor.read())
+        first.close.assert_called_once()
+        self.clock.monotonic.return_value = 69
+        self.assertIsNone(sensor.read())
+        self.clock.monotonic.return_value = 70
+        self.assertEqual(sensor.read(), 15)
+        sensor.close()
+        second.close.assert_called_once()
 
 
 class SensorManagerTests(SensorTestCase):
@@ -14,7 +55,6 @@ class SensorManagerTests(SensorTestCase):
             for pm in (False, True):
                 with self.subTest(scd=scd, pm=pm):
                     driver = self.scd.return_value
-                    driver.data_ready = True
                     driver.measure.return_value = (701, 23.5, 48, 987)
                     manager = self.manager(scd=scd, pm=pm)
                     data = manager.read_all()
@@ -41,6 +81,17 @@ class SensorManagerTests(SensorTestCase):
         self.assertEqual(env.pressure, 1001)
         self.assertEqual(env.lux, 18)
 
+    def test_missing_gas_at_startup_can_recover(self):
+        """The Enviro+ module remembers a failed setup until it is reloaded."""
+        self.gas.available.side_effect = [False, True]
+        with patch.object(sensors, "reload") as reset:
+            manager = self.manager()
+            self.assertIsNone(manager.read_all()["enviro"].oxidising)
+            self.gas.read_all.assert_not_called()
+            reset.assert_called_once_with(self.gas)
+            self.clock.monotonic.return_value = 60
+            self.assertEqual(manager.read_all()["enviro"].oxidising, 1000)
+
     def test_light_recovers_after_read_error(self):
         """A later reading of zero lux is valid after an outage."""
         self.light.get_lux.side_effect = [OSError("I2C failure"), 0]
@@ -48,6 +99,51 @@ class SensorManagerTests(SensorTestCase):
         self.assertIsNone(manager.read_all()["enviro"].lux)
         self.clock.monotonic.return_value = 60
         self.assertEqual(manager.read_all()["enviro"].lux, 0)
+
+    def test_onboard_startup_retry_leaves_other_drivers_running(self):
+        """Only the missing light sensor should be constructed again."""
+        light = sys.modules["ltr559"].LTR559
+        light.side_effect = [OSError("I2C failure"), self.light]
+        manager = self.manager(scd=True, pm=True)
+        for now in (0, 59, 60):
+            self.clock.monotonic.return_value = now
+            data = manager.read_all()
+            self.assertEqual(data["enviro"].lux, 18 if now == 60 else None)
+            self.assertEqual(data["enviro"].pressure, 1001)
+            self.assertEqual(data["pms5003"].pm25, 7)
+        self.assertEqual(light.call_count, 2)
+        sys.modules["bme280"].BME280.assert_called_once()
+        self.pm.assert_called_once()
+        self.scd.assert_called_once()
+        self.clock.sleep.assert_not_called()
+
+    def test_scd41_read_failure_then_not_ready(self):
+        """A recovering SCD41 keeps its offset and waits for a fresh sample."""
+        manager = self.manager(scd=True)
+        driver = self.scd.return_value
+        driver.measure.side_effect = [OSError("I2C failure"), None, (701, 23.5, 48, 987)]
+        self.assertIsNone(manager.read_all()["scd41"])
+        driver.stop_periodic_measurement.assert_called_once()
+        driver.bus.close.assert_called_once()
+        self.clock.monotonic.return_value = 60
+        self.assertIsNone(manager.read_all()["scd41"])
+        self.assertEqual(self.scd.call_count, 2)
+        self.assertEqual(manager.read_all()["scd41"].temperature, 21.5)
+        self.assertEqual(self.scd.call_count, 2)
+        self.clock.sleep.assert_not_called()
+
+    def test_pm_timeout_discards_old_sample_and_reopens_port(self):
+        """One timeout should schedule a retry without sleeping in the update loop."""
+        read = self.pm.return_value.read
+        read.side_effect = [read.return_value, TimeoutError(), read.return_value]
+        manager = self.manager(pm=True)
+        self.assertEqual(manager.read_all()["pms5003"].pm25, 7)
+        self.assertIsNone(manager.read_all()["pms5003"])
+        self.assertIsNone(manager.read_all()["pms5003"])
+        self.clock.monotonic.return_value = 60
+        self.assertEqual(manager.read_all()["pms5003"].pm25, 7)
+        self.assertEqual(self.pm.call_args_list, [call(device="/dev/ttyS0")] * 2)
+        self.clock.sleep.assert_not_called()
 
     def test_missing_scd41_at_startup(self):
         """A missing CO2 sensor must not prevent other drivers starting."""
@@ -60,7 +156,7 @@ class SensorManagerTests(SensorTestCase):
     def test_scd41_ready_check_failure(self):
         """Even checking whether the SCD41 is ready can fail over I2C."""
         manager = self.manager(scd=True, pm=True)
-        type(self.scd.return_value).data_ready = PropertyMock(side_effect=OSError("I2C failure"))
+        self.scd.return_value.measure.side_effect = OSError("I2C failure")
         data = manager.read_all()
         self.assertIsNone(data["scd41"])
         self.assertEqual(data["pms5003"].pm25, 7)

@@ -25,7 +25,7 @@ class SensorTestCase(unittest.TestCase):
         self.gas = Mock()
         self.gas.read_all.return_value = SimpleNamespace(oxidising=1000, reducing=2000, nh3=3000)
         self.scd = Mock()
-        self.scd.return_value.data_ready = False
+        self.scd.return_value.measure.return_value = None
         self.pm = Mock()
         particles = {1.0: 3, 2.5: 7, 10: 12}
         reading = self.pm.return_value.read.return_value

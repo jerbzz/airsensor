@@ -4,11 +4,15 @@ Sensor Manager - Handles all sensor interactions
 Clean interface to read from SCD41 and Enviro+ sensors
 """
 
-import time
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-import RPi.GPIO as GPIO
+from functools import partial
+from importlib import reload
 from typing import Any
+
+import RPi.GPIO as GPIO
 
 logger = logging.getLogger(__name__)
 
@@ -53,83 +57,102 @@ class PMS5003Data:
     pm10: float | None = None  # μg/m³
     pm_timestamp: float | None = None  # When PM data was last updated
 
-class SCD41Sensor:
-    """SCD41 CO2 Sensor Interface"""
 
-    def __init__(self, config: dict[str, Any]):
-        self.config = config
+class ManagedSensor:
+    """Recreate a failed driver on the first read after its retry deadline."""
+
+    RETRY_SECONDS = 60
+
+    def __init__(self, name: str, sensor_factory: Callable[[], Any]):
+        self.name = name
+        self.sensor_factory = sensor_factory
         self.sensor = None
+        self.retry_at = 0
         self._initialise()
 
     def _initialise(self):
-        """Initialise the SCD41 sensor"""
         try:
-            from scd4x import SCD4X
+            self.sensor = self.sensor_factory()
+        except Exception as exc:
+            self._failed("initialise", exc)
 
-            logger.info("Initialising SCD41 sensor...")
-            self.sensor = SCD4X(quiet=False)
+    def _failed(self, operation: str, exc: Exception):
+        self.close()
+        self.retry_at = time.monotonic() + self.RETRY_SECONDS
+        logger.warning("Failed to %s %s: %s. Retrying in %ds",
+                       operation, self.name, exc, self.RETRY_SECONDS)
 
-            # Set altitude compensation
-            altitude = self.config.get('altitude', 0)
-            self.sensor.set_ambient_pressure(altitude)
-            logger.info(f"SCD41 altitude set to {altitude}m")
+    def read(self, data: EnviroData | None = None):
+        """Fill a shared board sample or return an optional sensor's own reading."""
+        if self.sensor is None:
+            if time.monotonic() < self.retry_at:
+                return None
+            self._initialise()
+            if self.sensor is None:
+                return None
 
-            # Start measurements
+        try:
+            if data is None:
+                return self.sensor.read()
+            self.sensor.read_into(data)
+        except Exception as exc:
+            self._failed("read", exc)
+        return None
+
+    def close(self):
+        """Release the driver even when the disconnected device cannot respond."""
+        close = getattr(self.sensor, "close", None)
+        self.sensor = None
+        if close is not None:
+            try:
+                close()
+            except Exception as exc:
+                logger.warning("Error closing %s: %s", self.name, exc)
+
+
+class SCD41Sensor:
+    """SCD41 CO2 sensor interface."""
+
+    def __init__(self, config: dict[str, Any]):
+        from scd4x import SCD4X
+
+        self.config = config
+        self.sensor = SCD4X(quiet=False)
+        try:
+            self.sensor.set_ambient_pressure(config.get("altitude", 0))
             self.sensor.start_periodic_measurement()
-            logger.info("SCD41 measurements started")
-
-            # Wait for first reading
-            time.sleep(5)
-
-            # Verify
-            if self.sensor.data_ready:
-                co2, temp, hum, ts = self.sensor.measure()
-                logger.info(f"SCD41 ready: CO2={co2}ppm, T={temp:.1f}°C, RH={hum:.1f}%")
-
-        except ImportError:
-            logger.error("SCD4X library not found. Install with: pip3 install scd4x")
-            raise
-        except Exception as e:
-            logger.error(f"Failed to initialise SCD41: {e}")
+        except Exception:
+            self.sensor.bus.close()
             raise
 
     def read(self) -> SCD41Data | None:
-        """Read current data from SCD41"""
-        if not self.sensor or not self.sensor.data_ready:
+        """Wait for the next cycle if the sensor is still preparing a sample."""
+        sample = self.sensor.measure(blocking=False)
+        if sample is None:
             return None
 
-        try:
-            co2, temp_raw, humidity, timestamp = self.sensor.measure()
-
-            # Apply temperature offset
-            temp_offset = self.config.get('temperature_offset', 4.0)
-            temperature = temp_raw - temp_offset
-
-            return SCD41Data(
-                co2=int(co2),
-                temperature=round(temperature, 1),
-                humidity=round(humidity, 1),
-                timestamp=timestamp
-            )
-        except Exception as e:
-            logger.error(f"Error reading SCD41: {e}")
-            return None
+        co2, temperature, humidity, timestamp = sample
+        return SCD41Data(
+            co2=int(co2),
+            temperature=round(temperature - self.config.get("temperature_offset", 4.0), 1),
+            humidity=round(humidity, 1),
+            timestamp=timestamp,
+        )
 
     def close(self):
-        """Clean shutdown"""
-        if self.sensor:
-            try:
-                self.sensor.stop_periodic_measurement()
-                logger.info("SCD41 stopped")
-            except Exception as e:
-                logger.error(f"Error stopping SCD41: {e}")
+        """Stop periodic measurements."""
+        try:
+            self.sensor.stop_periodic_measurement()
+        finally:
+            self.sensor.bus.close()
+
 
 class PMS5003Sensor:
     """PMS5003 Particulate Sensor Interface with Sleep/Wake Management"""
 
     def __init__(self, config: dict[str, Any]):
-        self.config = config
-        self.pms5003 = None
+        from pms5003 import PMS5003
+
         self.gpio_enabled = False
 
         # Sleep/wake configuration
@@ -147,35 +170,23 @@ class PMS5003Sensor:
         self.cached_pm25 = None
         self.cached_pm10 = None
 
-        self._initialise()
+        if self.sleep_enabled:
+            try:
+                GPIO.setmode(GPIO.BCM)
+                GPIO.setwarnings(False)
+                GPIO.setup(PM_ENABLE_PIN, GPIO.OUT)
+                GPIO.output(PM_ENABLE_PIN, GPIO.HIGH)
+                self.gpio_enabled = True
+                self.is_awake = True
+                self.last_wake_time = time.time()
+            except Exception as exc:
+                logger.warning("PM power control unavailable: %s", exc)
 
-    def _initialise(self):
-        """Initialise PMS5003 sensor and GPIO"""
         try:
-            from pms5003 import PMS5003
-
-            # Set up GPIO for power control
-            if self.sleep_enabled:
-                try:
-                    GPIO.setmode(GPIO.BCM)
-                    GPIO.setwarnings(False)
-                    GPIO.setup(PM_ENABLE_PIN, GPIO.OUT)
-                    GPIO.output(PM_ENABLE_PIN, GPIO.HIGH)  # Start powered on
-                    self.gpio_enabled = True
-                    self.is_awake = True
-                    self.last_wake_time = time.time()
-                    logger.info(f"GPIO {PM_ENABLE_PIN} configured for PM sensor power control")
-                except Exception as e:
-                    logger.error(f"Failed to configure GPIO: {e}")
-                    self.gpio_enabled = False
-
-            # Initialise sensor
-            self.pms5003 = PMS5003(device=self.config.get('serialport', '/dev/ttyS0'))
-            logger.info("PMS5003 initialised")
-
-        except Exception as e:
-            logger.error(f"Failed to initialise PMS5003: {e}")
-            self.pms5003 = None
+            self.pms5003 = PMS5003(device=config.get("serialport", "/dev/ttyS0"))
+        except Exception:
+            self._sleep()
+            raise
 
     def read(self) -> PMS5003Data:
         """
@@ -189,10 +200,6 @@ class PMS5003Sensor:
         data.pm25 = self.cached_pm25
         data.pm10 = self.cached_pm10
         data.pm_timestamp = self.last_read_time if self.last_read_time > 0 else None
-
-        # If sensor not available, return cached values
-        if not self.pms5003:
-            return data
 
         # If sleep management disabled, always try to read
         if not self.sleep_enabled:
@@ -250,70 +257,29 @@ class PMS5003Sensor:
             # Warmup complete
             return True
 
-        # Need to wake sensor
-        try:
-            logger.info("Waking PM sensor...")
-            GPIO.output(PM_ENABLE_PIN, GPIO.HIGH)
-            self.is_awake = True
-            self.last_wake_time = current_time
-            logger.info(f"PM sensor awake, warming up for {self.warmup_seconds}s...")
-            return False  # Not ready yet, needs warmup
-        except Exception as e:
-            logger.error(f"Failed to wake PM sensor: {e}")
-            return False
+        GPIO.output(PM_ENABLE_PIN, GPIO.HIGH)
+        self.is_awake = True
+        self.last_wake_time = current_time
+        return False
 
     def _attempt_read(self, data: PMS5003Data) -> PMS5003Data:
-        """
-        Attempt to read from the sensor with retries.
-        Updates data object and returns it.
-        """
-        from pms5003 import ReadTimeoutError, SerialTimeoutError
-
-        for attempt in range(3):
-            try:
-                pm_data = self.pms5003.read()
-
-                # Successful read - update cache and data
-                self.cached_pm1 = data.pm1 = pm_data.pm_ug_per_m3(1.0)
-                self.cached_pm25 = data.pm25 = pm_data.pm_ug_per_m3(2.5)
-                self.cached_pm10 = data.pm10 = pm_data.pm_ug_per_m3(10)
-                self.last_read_time = data.pm_timestamp = time.time()
-
-                logger.info(f"PM: {data.pm25:.1f} μg/m³")
-                return data
-
-            except (ReadTimeoutError, SerialTimeoutError) as e:
-                if attempt < 2:
-                    logger.debug(f"PM read timeout, retrying ({attempt + 1}/3)...")
-                    time.sleep(1)
-                else:
-                    logger.warning(f"PM read failed after 3 attempts")
-
-            except Exception as e:
-                logger.error(f"PM read error: {e}")
-                break
-
-        # All attempts failed - return data with cached values
+        """Let the manager handle a failed read without delaying other sensors."""
+        pm_data = self.pms5003.read()
+        self.cached_pm1 = data.pm1 = pm_data.pm_ug_per_m3(1.0)
+        self.cached_pm25 = data.pm25 = pm_data.pm_ug_per_m3(2.5)
+        self.cached_pm10 = data.pm10 = pm_data.pm_ug_per_m3(10)
+        self.last_read_time = data.pm_timestamp = time.time()
         return data
 
     def _sleep(self):
-        """Put sensor to sleep to save power"""
-        if not self.gpio_enabled or not self.is_awake:
-            return
-
-        try:
-            logger.info("Putting PM sensor to sleep...")
+        """Put sensor to sleep to save power."""
+        if self.gpio_enabled and self.is_awake:
             GPIO.output(PM_ENABLE_PIN, GPIO.LOW)
             self.is_awake = False
-            logger.debug(f"PM sensor asleep (will wake in ~{self.sleep_seconds}s)")
-        except Exception as e:
-            logger.error(f"Failed to sleep PM sensor: {e}")
 
     def close(self):
-        """Clean shutdown"""
-        if self.pms5003 and self.gpio_enabled:
-            self._sleep()
-            logger.info("PM sensor closed")
+        """Put the sensor to sleep if power control is enabled."""
+        self._sleep()
 
 
 class BME280Sensor:
@@ -323,7 +289,16 @@ class BME280Sensor:
         from bme280 import BME280
         from smbus2 import SMBus
 
-        self.sensor = BME280(i2c_dev=SMBus(1))
+        self.bus = SMBus(1)
+        try:
+            self.sensor = BME280(i2c_dev=self.bus)
+        except Exception:
+            self.bus.close()
+            raise
+
+    def close(self):
+        """Release this driver's I2C handle before a retry."""
+        self.bus.close()
 
     def read_into(self, data: EnviroData) -> None:
         """Keep completed measurements if a later read fails."""
@@ -338,6 +313,10 @@ class MICS6814Sensor:
     def __init__(self):
         from enviroplus import gas
 
+        if not gas.available():
+            # Enviro+ 1.0.2 caches failed setup at module level. Reset it for the next retry.
+            reload(gas)
+            raise OSError("Gas sensor unavailable")
         self.sensor = gas
 
     def read_into(self, data: EnviroData) -> None:
@@ -366,41 +345,37 @@ class EnviroSensor:
     """Collect independent onboard readings into one Enviro+ sample."""
 
     def __init__(self):
-        self.sensors = []
-        for sensor_factory in (BME280Sensor, MICS6814Sensor, LTR559Sensor):
-            try:
-                self.sensors.append(sensor_factory())
-                logger.info("%s initialised", sensor_factory.__name__)
-            except Exception as exc:
-                logger.error("Failed to initialise %s: %s", sensor_factory.__name__, exc)
+        self.sensors = (
+            ManagedSensor("BME280", BME280Sensor),
+            ManagedSensor("MICS6814", MICS6814Sensor),
+            ManagedSensor("LTR559", LTR559Sensor),
+        )
 
     def read(self) -> EnviroData:
         """Start a fresh sample so failed readings never reuse old values."""
         data = EnviroData()
         for sensor in self.sensors:
-            try:
-                sensor.read_into(data)
-            except Exception as exc:
-                logger.error("Error reading %s: %s", type(sensor).__name__, exc)
+            sensor.read(data)
         return data
+
+    def close(self):
+        """Release all onboard drivers."""
+        for sensor in self.sensors:
+            sensor.close()
 
 
 class SensorManager:
     """Manages all sensors"""
 
     def __init__(self, config: dict[str, Any]):
-        self.config = config
+        scd = config.get("scd41", {})
+        pm = config.get("pms5003", {})
         self.scd41 = None
         self.pms5003 = None
-        self.enviro = None
-
-        # Initialise sensors based on config
-        if config.get('scd41', {}).get('enabled', True):
-            self.scd41 = SCD41Sensor(config['scd41'])
-
-        if config.get('pms5003', {}).get('enabled', True):
-            self.pms5003 = PMS5003Sensor(config['pms5003'])
-
+        if scd.get("enabled", True):
+            self.scd41 = ManagedSensor("SCD41", partial(SCD41Sensor, scd))
+        if pm.get("enabled", True):
+            self.pms5003 = ManagedSensor("PMS5003", partial(PMS5003Sensor, pm))
         self.enviro = EnviroSensor()
 
     def read_all(self) -> dict[str, Any]:
@@ -430,6 +405,7 @@ class SensorManager:
         if self.pms5003:
             self.pms5003.close()
 
+        self.enviro.close()
         logger.info("All sensors closed")
 
 

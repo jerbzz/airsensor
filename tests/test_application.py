@@ -53,9 +53,7 @@ class ApplicationTests(SensorTestCase):
 
     def cycle_with_failures(self, devices, failed):
         """Start fresh drivers and limit each simulated fault to one cycle."""
-        self.scd.return_value.data_ready = False
         self.app.sensors = self.manager(scd=True, pm=True)
-        self.scd.return_value.data_ready = True
         with ExitStack() as stack:
             for name in failed:
                 case = devices[name]

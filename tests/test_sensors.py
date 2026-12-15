@@ -37,7 +37,6 @@ class SensorTests(SensorTestCase):
         """Apply the configured 2 degree offset and retain the sensor timestamp."""
         manager = self.manager(scd=True)
         driver = self.scd.return_value
-        driver.data_ready = True
         driver.measure.return_value = (701, 23.56, 48.32, 987)
         sample = manager.read_all()["scd41"]
         self.assertEqual(sample.co2, 701)
@@ -58,7 +57,7 @@ class SensorTests(SensorTestCase):
         manager = self.manager(scd=True)
         self.assertIsNone(manager.read_all()["scd41"])
         driver = self.scd.return_value
-        driver.data_ready = True
+        driver.measure.assert_called_once_with(blocking=False)
         driver.measure.return_value = (700, 23.5, 48, 1000)
         sample = manager.read_all()["scd41"]
         self.assertEqual(sample.co2, 700)
