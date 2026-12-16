@@ -221,10 +221,11 @@ class BME280Sensor:
         self.bus.close()
 
     def read_into(self, data: EnviroData) -> None:
-        """Keep completed measurements if a later read fails."""
-        data.temperature = round(self.sensor.get_temperature(), 1)
-        data.humidity = round(self.sensor.get_humidity(), 1)
-        data.pressure = round(self.sensor.get_pressure(), 1)
+        """Refresh once because each Pimoroni getter would repeat the hardware read."""
+        self.sensor.update_sensor()
+        data.temperature = round(self.sensor.temperature, 1)
+        data.humidity = round(self.sensor.humidity, 1)
+        data.pressure = round(self.sensor.pressure, 1)
 
 
 class MICS6814Sensor:

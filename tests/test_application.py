@@ -106,7 +106,7 @@ class ApplicationTests(SensorTestCase):
     def test_sensor_failures_leave_healthy_readings_on_both_outputs(self):
         """Check one representative measurement from each driver, including simultaneous faults."""
         devices = {
-            "BME280": SensorCase(self.bme, "get_temperature", "enviro", "temperature", "temperature_diagnostic", 21.5),
+            "BME280": SensorCase(self.bme, "update_sensor", "enviro", "temperature", "temperature_diagnostic", 21.5),
             "LTR559": SensorCase(self.light, "get_lux", "enviro", "lux", "lux", 18),
             "MICS6814": SensorCase(self.gas, "read_all", "enviro", "oxidising", "oxi", 1000),
             "SCD41": SensorCase(self.scd.return_value, "measure", "scd41", "co2", "co2", 701),
@@ -132,13 +132,14 @@ class ApplicationTests(SensorTestCase):
                     self.assertEqual(published, {})
 
     def test_partial_bme280_read_does_not_block_display_or_mqtt(self):
-        """A missing humidity value should leave temperature and light available."""
+        """Invalid humidity should leave temperature, pressure and light available."""
         self.app.sensors = self.manager(scd=True, pm=True)
-        self.bme.get_humidity.side_effect = OSError("Humidity unavailable")
+        self.bme.humidity = float("nan")
         data, published = self.cycle()
         self.assertEqual(data["enviro"].temperature, 21.5)
         self.assertEqual(data["enviro"].lux, 18)
         self.assertEqual(published["temperature_diagnostic"], 21.5)
+        self.assertEqual(published["pressure"], 1001)
         self.assertNotIn("humidity_diagnostic", published)
         self.assertEqual(published.get("lux"), 18)
 
@@ -210,7 +211,7 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(turns, [6, 11, 16, 21, 26, 31])
         self.assertEqual(reports, [10, 30])
         self.app.sensors.read_particles.assert_called_once()
-        self.assertEqual(self.bme.get_temperature.call_count, 32)
+        self.assertEqual(self.bme.update_sensor.call_count, 32)
         self.assertEqual(self.gas.read_all.call_count, 32)
         self.assertEqual(self.scd.return_value.measure.call_count, 32)
 

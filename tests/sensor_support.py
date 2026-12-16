@@ -12,10 +12,7 @@ class SensorTestCase(unittest.TestCase):
     """Replace the drivers, keeping sensor selection and error handling under test."""
 
     def setUp(self):
-        self.bme = Mock()
-        self.bme.get_temperature.return_value = 21.5
-        self.bme.get_humidity.return_value = 50
-        self.bme.get_pressure.return_value = 1001
+        self.bme = Mock(temperature=21.5, humidity=50, pressure=1001)
         self.light = Mock()
         self.light.get_lux.return_value = 18
         self.light.get_proximity.return_value = 42

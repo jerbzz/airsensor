@@ -8,12 +8,13 @@ from tests.sensor_support import SensorTestCase, sensors
 class SensorTests(SensorTestCase):
     """Each driver has its own units, field mapping and precision."""
 
-    def test_bme280_rounding(self):
-        """Round all three weather measurements to one decimal place."""
-        self.bme.get_temperature.return_value = 21.56
-        self.bme.get_humidity.return_value = 48.32
-        self.bme.get_pressure.return_value = 1001.78
+    def test_bme280_rounds_one_sample(self):
+        """Read all three measurements from one update and round to one decimal place."""
+        self.bme.temperature = 21.56
+        self.bme.humidity = 48.32
+        self.bme.pressure = 1001.78
         env = self.manager().read_all()["enviro"]
+        self.bme.update_sensor.assert_called_once_with()
         self.assertEqual(env.temperature, 21.6)
         self.assertEqual(env.humidity, 48.3)
         self.assertEqual(env.pressure, 1001.8)

@@ -57,14 +57,20 @@ Home Assistant recorded varying readings four minutes apart. Interrupting UART r
 
 **Verified locally.** Poll environmental sensors and redraw the LCD every second. Keep the last SCD41 sample for up to ten seconds between measurements. MQTT, logging and PMS5003 checks retain the configured interval. All 66 tests passed. A four-second simulated serial delay left the display responsive with real threads.
 
+## Phase 2.4a - BME280 acquisition
+
+**Verified locally.** One driver update supplies temperature, humidity and pressure. All 67 tests passed. With simulated hardware, Pimoroni's 1.0.0 driver read the data register once per sample, down from three times. Confirm all three readings on the Pi.
+
 ## Next steps
 
 1. Check rollback and the GitHub archive stamp on the next full install.
 2. Test cold boot and a broker outage on the Pi. Home Assistant recorded an 80-second SCD41 outage and recovery while other sensors continued reporting.
 3. **Display on the Pi** - Holding the LTR559 on `187707a` kept the current screen selected while values refreshed. Check withdrawal, rotation, temperature row, one-second PM age and light response, including during a UART timeout. Confirm MQTT frequency at the broker.
-4. **Phase 2.4** - Review `SCD41Sensor` and `BME280Sensor` in detail. Check startup, readiness, timing, altitude versus pressure units and missing or invalid pressure. Measure temperature bias before deciding whether to add a BME280 offset.
-5. **Phase 2.4b** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.
-6. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
+4. **Phase 2.4b** - Correct SCD41 altitude and pressure units. Check missing or invalid BME280 pressure.
+5. **Phase 2.4c** - Review SCD41 startup, readiness, timing and the temperature spike after restarting.
+6. **Phase 2.4d** - Compare temperature and humidity against independent references before changing compensation.
+7. **Phase 2.4e** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.
+8. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
 
 ## Later phases
 

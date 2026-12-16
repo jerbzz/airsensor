@@ -53,7 +53,7 @@ class SensorManagerTests(SensorTestCase):
         """Only one group reads the light driver, even during recovery."""
         manager = sensors.SensorManager({"display": {"enabled": True, "screens": ["co2", "baro"]}})
         self.assertEqual(manager.read_inputs().proximity, 42)
-        self.bme.get_temperature.assert_not_called()
+        self.bme.update_sensor.assert_not_called()
         first = manager.read_all()["enviro"]
         self.assertEqual(first.lux, 18)
         self.light.update_sensor.assert_called_once()
@@ -118,6 +118,16 @@ class SensorManagerTests(SensorTestCase):
             reset.assert_called_once_with(self.gas)
             self.clock.monotonic.return_value = 60
             self.assertEqual(manager.read_all()["enviro"].oxidising, 1000)
+
+    def test_failed_bme280_update_does_not_reuse_previous_values(self):
+        """A failed hardware read leaves the other onboard sensors available."""
+        manager = self.manager()
+        self.assertEqual(manager.read_all()["enviro"].temperature, 21.5)
+        self.bme.update_sensor.side_effect = OSError("I2C failure")
+        env = manager.read_all()["enviro"]
+        self.assertEqual((env.temperature, env.humidity, env.pressure), (None, None, None))
+        self.assertEqual(env.lux, 18)
+        self.assertEqual(env.nh3, 3000)
 
     def test_light_recovers_after_read_error(self):
         """A later reading of zero lux is valid after an outage."""
