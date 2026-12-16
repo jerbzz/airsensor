@@ -122,6 +122,7 @@ class SCD41Sensor:
         self.last_pressure = None
         self.sensor = SCD4X(quiet=False)
         try:
+            self._log_temperature_offset()
             self.sensor.set_altitude(config.get("altitude", 0))
             # The pinned driver does not wait for these compensation commands to finish.
             time.sleep(0.001)
@@ -132,6 +133,16 @@ class SCD41Sensor:
         except Exception:
             self.sensor.bus.close()
             raise
+
+    def _log_temperature_offset(self):
+        """Inspect native compensation while idle without altering it."""
+        try:
+            offset = self.sensor.get_temperature_offset()
+        except (OSError, ValueError) as error:
+            logger.warning("Could not read SCD41 native temperature offset: %s", error)
+        else:
+            logger.info("SCD41 temperature offsets: native %.2f C, software %.2f C",
+                        offset, self.config.get("temperature_offset", 4.0))
 
     def read(self, *, pressure: float | None = None) -> SCD41Data | None:
         """Wait for the next cycle if the sensor is still preparing a sample."""

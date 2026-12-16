@@ -55,8 +55,29 @@ class SensorTests(SensorTestCase):
         """Altitude is a separate command, measured in metres rather than hPa."""
         sensors.SCD41Sensor({"altitude": 123})
         driver = self.scd.return_value
-        self.assertEqual(driver.method_calls, [call.set_altitude(123), call.start_periodic_measurement()])
+        self.assertEqual(driver.method_calls, [call.get_temperature_offset(), call.set_altitude(123),
+                                               call.start_periodic_measurement()])
         self.clock.sleep.assert_called_once_with(0.001)
+
+    def test_scd41_reports_both_offsets_without_changing_them(self):
+        """Log the existing on-chip setting and the separate software adjustment."""
+        driver = self.scd.return_value
+        driver.get_temperature_offset.return_value = 3.75
+        with self.assertLogs("src.sensors", level="INFO") as logs:
+            sensors.SCD41Sensor({"temperature_offset": 2.0})
+        self.assertIn("native 3.75 C, software 2.00 C", logs.output[0])
+        driver.set_temperature_offset.assert_not_called()
+        driver.persist_settings.assert_not_called()
+
+    def test_scd41_offset_diagnostic_failure_does_not_prevent_startup(self):
+        """A failed read-only diagnostic is not a measurement failure."""
+        driver = self.scd.return_value
+        driver.get_temperature_offset.side_effect = OSError("I2C failure")
+        driver.measure.return_value = (701, 23.5, 48, 987)
+        with self.assertLogs("src.sensors", level="WARNING"):
+            sensor = sensors.SCD41Sensor({})
+        driver.start_periodic_measurement.assert_called_once()
+        self.assertEqual(sensor.read().co2, 701)
 
     def test_scd41_uses_live_pressure_in_whole_hpa(self):
         """Only send a compensation command when the rounded pressure changes."""

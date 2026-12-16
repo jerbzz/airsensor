@@ -143,17 +143,45 @@ class ApplicationTests(SensorTestCase):
         self.assertNotIn("humidity_diagnostic", published)
         self.assertEqual(published.get("lux"), 18)
 
+    def test_scd41_settling_reaches_both_outputs_without_delaying_reports(self):
+        """Regular reporting and LCD refresh continue during thermal settling."""
+        self.app.sensors = self.manager(scd=True)
+        self.clock.monotonic.side_effect = lambda: self.now
+        self.scd.return_value.measure.side_effect = lambda **_: (
+            (701, 23.5, 48, 1000 + self.now) if self.now % 5 == 0 else None)
+        reports = []
+        publish = self.app.mqtt.publish_data
+
+        def capture(data):
+            self.client.publish.reset_mock()
+            publish(data)
+            reports.append(published_messages(self.client))
+
+        with patch.object(self.app.mqtt, "publish_data", side_effect=capture):
+            self.run_at(range(191))
+        self.assertEqual(len(reports), 10)
+        for report in reports[:-1]:
+            self.assertEqual(report["co2"], 701)
+            self.assertNotIn("temperature", report)
+            self.assertEqual(report["scd41/temperature/availability"], "offline")
+            self.assertEqual(report["temperature_diagnostic"], 21.5)
+        self.assertEqual(reports[-1]["temperature"], 21.5)
+        self.assertEqual(reports[-1]["humidity"], 48)
+        frames = self.app.display.update.call_args_list
+        self.assertIsNone(frames[0].args[0]["scd41"].temperature)
+        self.assertEqual(frames[-1].args[0]["scd41"].temperature, 21.5)
+
     def test_log_measurement_precision(self):
         """The journal should report the same precision as MQTT, with gas in kilohms."""
         data = {
             "scd41": sensors.SCD41Data(701, 21.876, 48.327, 987),
-            "enviro": sensors.EnviroData(pressure=1001.784, lux=18.123,
+            "enviro": sensors.EnviroData(temperature=20.234, humidity=49.876, pressure=1001.784, lux=18.123,
                                          oxidising=84961.43, reducing=None, nh3=3000.789),
         }
         with self.assertLogs(self.main.logger, level="INFO") as logs:
             self.app._log_readings(data)
         self.assertIn("CO2 = 701 ppm, T = 21.88 °C, RH = 48.33 %", logs.output[0])
-        self.assertIn("P = 1001.78 hPa, L = 18.1 lux", logs.output[1])
+        self.assertIn("T = 20.23 °C, RH = 49.88 %, P = 1001.78 hPa, L = 18.1 lux", logs.output[1])
         self.assertIn("Oxi = 84.961 kΩ, Red = --, NH3 = 3.001 kΩ", logs.output[2])
 
     def test_light_publication_resumes_after_failure(self):
