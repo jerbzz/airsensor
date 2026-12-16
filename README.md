@@ -80,6 +80,19 @@ scd41:
 The SCD41 uses live BME280 pressure when available, overriding altitude-based compensation.
 If the pressure becomes unavailable, the SCD41 continues using the last valid compensation.
 
+After starting or restarting the SCD41, CO2 is reported as soon as a measurement is ready.
+Its temperature and humidity remain unavailable for the first 180 seconds, while BME280
+readings continue normally. A missing SCD41 measurement expires after 10 seconds;
+after 20 seconds without a new sample, the driver is reopened following the normal
+60-second retry delay.
+
+The startup journal (INFO level) reports the SCD41's native temperature offset and the
+additional software offset, without changing the native setting. The journal also includes
+BME280 temperature and humidity for comparison. For manually configured MQTT sensors,
+the SCD41 temperature and humidity availability topics are now respectively
+`<base_topic>/scd41/temperature/availability` and `<base_topic>/scd41/humidity/availability`.
+CO2 availability and all measurement topics are unchanged; MQTT discovery updates automatically.
+
 ### Display Settings
 
 ```yaml

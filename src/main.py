@@ -232,7 +232,9 @@ class Airsensor:
 
         env = data.get("enviro")
         if env:
-            logger.info("Enviro+: P = %s, L = %s", value(env.pressure, "hPa", 2), value(env.lux, "lux", 1))
+            logger.info("Enviro+: T = %s, RH = %s, P = %s, L = %s",
+                        value(env.temperature, "°C", 2), value(env.humidity, "%", 2),
+                        value(env.pressure, "hPa", 2), value(env.lux, "lux", 1))
             logger.info("MICS6814: Oxi = %s, Red = %s, NH3 = %s",
                         value(env.oxidising, "kΩ", 3, scale=1000), value(env.reducing, "kΩ", 3, scale=1000),
                         value(env.nh3, "kΩ", 3, scale=1000))
