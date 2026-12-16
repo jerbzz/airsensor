@@ -18,9 +18,9 @@ logger = logging.getLogger(__name__)
 @dataclass
 class SCD41Data:
     co2: int  # ppm
-    temperature: float  # °C
-    humidity: float  # %
-    timestamp: int
+    temperature: float | None  # °C
+    humidity: float | None  # %
+    timestamp: float
 
 
 @dataclass
@@ -111,6 +111,7 @@ class SCD41Sensor:
 
     SAMPLE_VALID_SECONDS = 10
     MEASUREMENT_TIMEOUT_SECONDS = 20
+    SETTLING_SECONDS = 180
 
     def __init__(self, config: dict[str, Any]):
         from scd4x import SCD4X
@@ -125,7 +126,9 @@ class SCD41Sensor:
             # The pinned driver does not wait for these compensation commands to finish.
             time.sleep(0.001)
             self.sensor.start_periodic_measurement()
-            self.measurement_deadline = time.monotonic() + self.MEASUREMENT_TIMEOUT_SECONDS
+            started_at = time.monotonic()
+            self.measurement_deadline = started_at + self.MEASUREMENT_TIMEOUT_SECONDS
+            self.settled_at = started_at + self.SETTLING_SECONDS
         except Exception:
             self.sensor.bus.close()
             raise
@@ -149,10 +152,11 @@ class SCD41Sensor:
             return self.latest if now < self.valid_until else None
 
         co2, temperature, humidity, timestamp = sample
+        settled = now >= self.settled_at
         self.latest = SCD41Data(
             co2=int(co2),
-            temperature=temperature - self.config.get("temperature_offset", 4.0),
-            humidity=humidity,
+            temperature=temperature - self.config.get("temperature_offset", 4.0) if settled else None,
+            humidity=humidity if settled else None,
             timestamp=timestamp,
         )
         # Allow two normal five-second cycles before discarding a stalled reading.

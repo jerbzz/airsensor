@@ -140,3 +140,18 @@ class DisplayTests(unittest.TestCase):
                 labels = [message.args[1] for message in self.display.draw.text.call_args_list]
                 self.assertTrue(any(expected in label for label in labels), labels)
                 self.assertNotRegex(" ".join(labels).lower(), "nan|inf|none")
+
+    def test_scd41_settling_shows_placeholders(self):
+        """Keep CO2 and both temperature sources visible without a thermal spike."""
+        del self.display._render_co2
+        self.display.fonts["huge"] = Mock()
+        scd = SimpleNamespace(co2=701, temperature=None, humidity=None)
+        env = SimpleNamespace(temperature=21.5, humidity=48)
+        for screen, expected in (("co2", ("701", "--  --")), ("temp", ("SCD41:", "--", "48.0%"))):
+            with self.subTest(screen=screen):
+                self.display.screens = [screen]
+                self.display.draw.text.reset_mock()
+                self.display.update({"enviro": env, "scd41": scd})
+                labels = [message.args[1] for message in self.display.draw.text.call_args_list]
+                for label in expected:
+                    self.assertIn(label, labels)
