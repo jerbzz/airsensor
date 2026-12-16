@@ -7,7 +7,7 @@ general:
 # SCD41 CO2 Sensor Settings (Optional Add-on - connect to GPIO breakouts on Enviro+)
 scd41:
   enabled: false  # Set to true if you have the SCD41 sensor
-  altitude: 0  # meters above sea level (for pressure compensation)
+  altitude: 0  # metres above sea level (before live BME280 pressure is available)
   temperature_offset: 2.0  # degrees C to compensate for self-heating
 
  # PMS5003 Particulate Matter Sensor (Optional Add-on)
