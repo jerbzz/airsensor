@@ -88,5 +88,6 @@ Home Assistant recorded varying readings four minutes apart. Interrupting UART r
 - **3** - Review package layout, shared readings and configuration handling across the application. Pass each component only the settings it needs. Test defaults, missing or invalid settings and compatibility with existing configurations.
 - **4** - Evaluate MQTT device discovery, per-device identifiers and diagnostics. Check availability after reconnect and verify that migration preserves Home Assistant entities and history.
 - **5** - Test fresh installs, repeat runs and upgrades on the Pi Zero 2 W. Check hardware detection, prompts, UART setup, pip cache permissions and preservation of settings and previous installs.
+  - Test a completely clean installation on the latest Raspberry Pi OS, starting from a freshly imaged SD card. Verify that the installer configures GPIO, SPI and UART correctly, installs all dependencies and starts Airsensor successfully after a cold boot, without manual workarounds.
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
 - **7** - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
