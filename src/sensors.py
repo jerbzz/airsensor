@@ -109,6 +109,9 @@ class ManagedSensor:
 class SCD41Sensor:
     """SCD41 CO2 sensor interface."""
 
+    SAMPLE_VALID_SECONDS = 10
+    MEASUREMENT_TIMEOUT_SECONDS = 20
+
     def __init__(self, config: dict[str, Any]):
         from scd4x import SCD4X
 
@@ -122,6 +125,7 @@ class SCD41Sensor:
             # The pinned driver does not wait for these compensation commands to finish.
             time.sleep(0.001)
             self.sensor.start_periodic_measurement()
+            self.measurement_deadline = time.monotonic() + self.MEASUREMENT_TIMEOUT_SECONDS
         except Exception:
             self.sensor.bus.close()
             raise
@@ -138,8 +142,11 @@ class SCD41Sensor:
                 self.last_pressure = pressure_hpa
 
         sample = self.sensor.measure(blocking=False)
+        now = time.monotonic()
         if sample is None:
-            return self.latest if time.monotonic() < self.valid_until else None
+            if now >= self.measurement_deadline:
+                raise TimeoutError(f"No new SCD41 measurement for {self.MEASUREMENT_TIMEOUT_SECONDS} seconds")
+            return self.latest if now < self.valid_until else None
 
         co2, temperature, humidity, timestamp = sample
         self.latest = SCD41Data(
@@ -149,7 +156,8 @@ class SCD41Sensor:
             timestamp=timestamp,
         )
         # Allow two normal five-second cycles before discarding a stalled reading.
-        self.valid_until = time.monotonic() + 10
+        self.valid_until = now + self.SAMPLE_VALID_SECONDS
+        self.measurement_deadline = now + self.MEASUREMENT_TIMEOUT_SECONDS
         return self.latest
 
     def close(self):

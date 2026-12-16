@@ -122,6 +122,25 @@ class SensorTests(SensorTestCase):
         self.assertEqual(sample.temperature, 21.5)
         self.scd.assert_called_once()
 
+    def test_scd41_watchdog_is_renewed_by_fresh_measurements(self):
+        """Expire the cache and use the watchdog's configured duration in the error."""
+        sensor = sensors.SCD41Sensor({})
+        driver = self.scd.return_value
+        sensor.MEASUREMENT_TIMEOUT_SECONDS = 23
+        driver.measure.return_value = (701, 23.5, 48, 987)
+        self.clock.monotonic.return_value = 15
+        first = sensor.read()
+        driver.measure.return_value = None
+        self.clock.monotonic.return_value = 24
+        self.assertEqual(sensor.read(), first)
+        self.clock.monotonic.return_value = 25
+        self.assertIsNone(sensor.read())
+        self.clock.monotonic.return_value = 37
+        self.assertIsNone(sensor.read())
+        self.clock.monotonic.return_value = 38
+        with self.assertRaisesRegex(TimeoutError, "No new SCD41 measurement for 23 seconds"):
+            sensor.read()
+
 
 class PMS5003Tests(SensorTestCase):
     """Exercise the real sleep schedule without waiting for the fan."""
