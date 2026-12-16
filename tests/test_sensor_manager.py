@@ -141,6 +141,7 @@ class SensorManagerTests(SensorTestCase):
         """Only the missing light sensor should be constructed again."""
         light = sys.modules["ltr559"].LTR559
         light.side_effect = [OSError("I2C failure"), self.light]
+        self.scd.return_value.measure.return_value = (701, 23.5, 48, 987)
         manager = self.manager(scd=True, pm=True)
         for now in (0, 59, 60):
             self.clock.monotonic.return_value = now
@@ -153,6 +154,26 @@ class SensorManagerTests(SensorTestCase):
         self.pm.assert_called_once()
         self.scd.assert_called_once()
         self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 2)
+
+    def test_scd41_first_measurement_timeout_recovers(self):
+        """A responsive driver that never produces data must still be retried."""
+        manager = self.manager(scd=True, pm=True)
+        driver = self.scd.return_value
+        for now in (0, 19, 20, 79):
+            self.clock.monotonic.return_value = now
+            data = manager.read_all()
+            self.assertIsNone(data["scd41"])
+            self.assertEqual(data["enviro"].pressure, 1001)
+            self.assertEqual(data["pms5003"].pm25, 7)
+        driver.stop_periodic_measurement.assert_called_once()
+        driver.bus.close.assert_called_once()
+        self.scd.assert_called_once()
+        self.clock.monotonic.return_value = 80
+        self.assertIsNone(manager.read_all()["scd41"])
+        self.assertEqual(self.scd.call_count, 2)
+        self.clock.monotonic.return_value = 85
+        driver.measure.return_value = (701, 23.5, 48, 987)
+        self.assertEqual(manager.read_all()["scd41"].co2, 701)
 
     def test_scd41_read_failure_then_not_ready(self):
         """A recovering SCD41 keeps its offset and waits for a fresh sample."""
