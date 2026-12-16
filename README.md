@@ -73,9 +73,12 @@ Home Assistant requires an MQTT broker and its MQTT integration.
 ```yaml
 scd41:
   enabled: true
-  altitude: 0  # Your altitude in meters
+  altitude: 0  # Metres above sea level (used before live pressure is available)
   temperature_offset: 4.0  # Adjust based on your setup
 ```
+
+The SCD41 uses live BME280 pressure when available, overriding altitude-based compensation.
+If the pressure becomes unavailable, the SCD41 continues using the last valid compensation.
 
 ### Display Settings
 

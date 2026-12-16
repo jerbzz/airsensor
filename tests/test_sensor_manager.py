@@ -152,7 +152,7 @@ class SensorManagerTests(SensorTestCase):
         sys.modules["bme280"].BME280.assert_called_once()
         self.pm.assert_called_once()
         self.scd.assert_called_once()
-        self.clock.sleep.assert_not_called()
+        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 2)
 
     def test_scd41_read_failure_then_not_ready(self):
         """A recovering SCD41 keeps its offset and waits for a fresh sample."""
@@ -167,7 +167,25 @@ class SensorManagerTests(SensorTestCase):
         self.assertEqual(self.scd.call_count, 2)
         self.assertEqual(manager.read_all()["scd41"].temperature, 21.5)
         self.assertEqual(self.scd.call_count, 2)
-        self.clock.sleep.assert_not_called()
+        self.assertEqual(driver.set_ambient_pressure.call_args_list, [call(1001), call(1001)])
+        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 4)
+
+    def test_scd41_continues_during_bme280_outage(self):
+        """Retain the last compensation until the board supplies valid pressure again."""
+        manager = self.manager(scd=True)
+        driver = self.scd.return_value
+        driver.measure.return_value = (701, 23.5, 48, 987)
+        manager.read_all()
+        self.bme.update_sensor.side_effect = OSError("I2C failure")
+        data = manager.read_all()
+        self.assertIsNone(data["enviro"].pressure)
+        self.assertEqual(data["scd41"].co2, 701)
+        driver.set_ambient_pressure.assert_called_once_with(1001)
+        self.bme.update_sensor.side_effect = None
+        self.bme.pressure = 990.1
+        self.clock.monotonic.return_value = 60
+        self.assertEqual(manager.read_all()["scd41"].co2, 701)
+        self.assertEqual(driver.set_ambient_pressure.call_args_list, [call(1001), call(990)])
 
     def test_pm_timeout_discards_old_sample_and_reopens_port(self):
         """One timeout should schedule a retry without sleeping in the update loop."""

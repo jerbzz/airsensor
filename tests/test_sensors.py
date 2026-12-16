@@ -50,6 +50,45 @@ class SensorTests(SensorTestCase):
         self.assertEqual(sample.humidity, 48.32)
         self.assertEqual(sample.timestamp, 987)
 
+    def test_scd41_sets_altitude_before_starting(self):
+        """Altitude is a separate command, measured in metres rather than hPa."""
+        sensors.SCD41Sensor({"altitude": 123})
+        driver = self.scd.return_value
+        self.assertEqual(driver.method_calls, [call.set_altitude(123), call.start_periodic_measurement()])
+        self.clock.sleep.assert_called_once_with(0.001)
+
+    def test_scd41_uses_live_pressure_in_whole_hpa(self):
+        """Only send a compensation command when the rounded pressure changes."""
+        manager = self.manager(scd=True)
+        driver = self.scd.return_value
+        for pressure in (1001.78, 1002.1, 998.2):
+            self.bme.pressure = pressure
+            data = manager.read_all()
+            self.assertEqual(data["enviro"].pressure, pressure)
+        self.assertEqual(driver.set_ambient_pressure.call_args_list, [call(1002), call(998)])
+        self.assertEqual(driver.measure.call_count, 3)
+        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 3)
+
+    def test_scd41_skips_missing_and_invalid_pressure(self):
+        """Bad pressure cannot prevent CO2 measurements or change compensation."""
+        manager = self.manager(scd=True)
+        driver = self.scd.return_value
+        driver.measure.return_value = (700, 23.5, 48, 1000)
+        for pressure in (None, 0, 699.9, 1200.1, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(pressure=pressure):
+                self.bme.pressure = pressure
+                self.assertEqual(manager.read_all()["scd41"].co2, 700)
+        driver.set_ambient_pressure.assert_not_called()
+        self.bme.pressure = 700
+        manager.read_all()
+        self.bme.pressure = None
+        manager.read_all()
+        self.bme.pressure = 700
+        manager.read_all()
+        self.bme.pressure = 1200
+        manager.read_all()
+        self.assertEqual(driver.set_ambient_pressure.call_args_list, [call(700), call(1200)])
+
     def test_pms5003_particle_sizes(self):
         """Map each particle size to its own field and timestamp the sample."""
         sample = self.manager(pm=True).read_all()["pms5003"]

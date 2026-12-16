@@ -78,7 +78,7 @@ class ManagedSensor:
         logger.warning("Failed to %s %s: %s. Retrying in %ds",
                        operation, self.name, exc, self.RETRY_SECONDS)
 
-    def read(self, data: EnviroData | None = None):
+    def read(self, data: EnviroData | None = None, **kwargs):
         """Fill a shared board sample or return an optional sensor's own reading."""
         if self.sensor is None:
             if time.monotonic() < self.retry_at:
@@ -89,7 +89,7 @@ class ManagedSensor:
 
         try:
             if data is None:
-                return self.sensor.read()
+                return self.sensor.read(**kwargs)
             self.sensor.read_into(data)
         except Exception as exc:
             self._failed("read", exc)
@@ -115,16 +115,28 @@ class SCD41Sensor:
         self.config = config
         self.latest = None
         self.valid_until = 0
+        self.last_pressure = None
         self.sensor = SCD4X(quiet=False)
         try:
-            self.sensor.set_ambient_pressure(config.get("altitude", 0))
+            self.sensor.set_altitude(config.get("altitude", 0))
+            # The pinned driver does not wait for these compensation commands to finish.
+            time.sleep(0.001)
             self.sensor.start_periodic_measurement()
         except Exception:
             self.sensor.bus.close()
             raise
 
-    def read(self) -> SCD41Data | None:
+    def read(self, *, pressure: float | None = None) -> SCD41Data | None:
         """Wait for the next cycle if the sensor is still preparing a sample."""
+        # The SCD41 accepts whole hPa (Pa / 100), between 700 and 1200.
+        # Missing and out-of-range readings leave the previous compensation intact.
+        if pressure is not None and 700 <= pressure <= 1200:
+            pressure_hpa = round(pressure)
+            if pressure_hpa != self.last_pressure:
+                self.sensor.set_ambient_pressure(pressure_hpa)
+                time.sleep(0.001)
+                self.last_pressure = pressure_hpa
+
         sample = self.sensor.measure(blocking=False)
         if sample is None:
             return self.latest if time.monotonic() < self.valid_until else None
@@ -316,10 +328,12 @@ class SensorManager:
 
     def read_environment(self) -> dict[str, Any]:
         """Read the board and check whether the SCD41 has a new sample."""
+        timestamp = time.time()
+        enviro = self.enviro.read(self.latest_inputs)
         return {
-            "timestamp": time.time(),
-            "enviro": self.enviro.read(self.latest_inputs),
-            "scd41": self.scd41.read() if self.scd41 else None,
+            "timestamp": timestamp,
+            "enviro": enviro,
+            "scd41": self.scd41.read(pressure=enviro.pressure) if self.scd41 else None,
         }
 
     def read_particles(self) -> dict[str, PMS5003Data | None]:
