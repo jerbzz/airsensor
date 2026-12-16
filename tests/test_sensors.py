@@ -44,6 +44,7 @@ class SensorTests(SensorTestCase):
         manager = self.manager(scd=True)
         driver = self.scd.return_value
         driver.measure.return_value = (701, 23.56, 48.32, 987)
+        self.clock.monotonic.return_value = 180
         sample = manager.read_all()["scd41"]
         self.assertEqual(sample.co2, 701)
         self.assertAlmostEqual(sample.temperature, 21.56)
@@ -119,8 +120,28 @@ class SensorTests(SensorTestCase):
         driver.measure.return_value = (700, 23.5, 48, 1000)
         sample = manager.read_all()["scd41"]
         self.assertEqual(sample.co2, 700)
-        self.assertEqual(sample.temperature, 21.5)
+        self.assertIsNone(sample.temperature)
         self.scd.assert_called_once()
+
+    def test_scd41_settling_only_withholds_temperature_and_humidity(self):
+        """Do not expose a cached pre-settling sample even after the deadline passes."""
+        manager = self.manager(scd=True)
+        driver = self.scd.return_value
+        driver.measure.return_value = (701, 23.5, 48, 987)
+        for now in (*range(5, 180, 5), 179):
+            self.clock.monotonic.return_value = now
+            data = manager.read_all()
+            self.assertEqual(data["scd41"].co2, 701)
+            self.assertIsNone(data["scd41"].temperature)
+            self.assertIsNone(data["scd41"].humidity)
+            self.assertEqual(data["enviro"].temperature, 21.5)
+        self.clock.monotonic.return_value = 180
+        driver.measure.return_value = None
+        self.assertIsNone(manager.read_all()["scd41"].temperature)
+        self.clock.monotonic.return_value = 181
+        driver.measure.return_value = (702, 23.5, 48, 1168)
+        sample = manager.read_all()["scd41"]
+        self.assertEqual((sample.co2, sample.temperature, sample.humidity), (702, 21.5, 48))
 
     def test_scd41_watchdog_is_renewed_by_fresh_measurements(self):
         """Expire the cache and use the watchdog's configured duration in the error."""

@@ -246,7 +246,7 @@ class DisplayManager:
 
         y = 18
         for label, source in (("SCD41:", data.get("scd41")), ("Enviro:", data.get("enviro"))):
-            if not source or not (_valid(source.temperature) or _valid(source.humidity)):
+            if not source:
                 continue
             self.draw.text((5, y), label, font=self.fonts['tiny'], fill=(100, 100, 100))
             temp = _text(source.temperature, "°C", 1)

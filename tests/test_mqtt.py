@@ -72,7 +72,8 @@ class MQTTTests(unittest.TestCase):
         """Optional sensors require both device and sensor availability."""
         make_mqtt()
         entities = self.discovery()
-        for key, source in (("temperature", "scd41"), ("co2", "scd41"), ("pm25", "pms5003")):
+        for key, source in (("temperature", "scd41/temperature"), ("humidity", "scd41/humidity"),
+                            ("co2", "scd41"), ("pm25", "pms5003")):
             sensor = entities[f"homeassistant/sensor/airsensor_{key}/config"]
             self.assertEqual(sensor["availability_mode"], "all")
             self.assertEqual([item["topic"] for item in sensor["availability"]],
@@ -100,8 +101,11 @@ class MQTTTests(unittest.TestCase):
         make_mqtt()
         self.connect()
         first = self.client.publish.call_args_list.copy()
-        self.assertEqual(len(first), 15)
-        self.assertEqual(first[0], call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True))
+        self.assertEqual(len(first), 18)
+        self.assertEqual(first[:4], [
+            call(f"{BASE_TOPIC}/{source}/availability", "offline", qos=1, retain=True)
+            for source in ("scd41", "scd41/temperature", "scd41/humidity")
+        ] + [call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True)])
         self.assertIn(call(f"{BASE_TOPIC}/version", "v2-dev (abc1234)", qos=1, retain=True), first)
         self.client.publish.reset_mock()
         self.connect()
@@ -125,6 +129,9 @@ class MQTTTests(unittest.TestCase):
         manager = make_mqtt(discovery=False, version="v2.0.0")
         self.connect()
         self.assertEqual(self.client.publish.call_args_list, [
+            call(f"{BASE_TOPIC}/scd41/availability", "offline", qos=1, retain=True),
+            call(f"{BASE_TOPIC}/scd41/temperature/availability", "offline", qos=1, retain=True),
+            call(f"{BASE_TOPIC}/scd41/humidity/availability", "offline", qos=1, retain=True),
             call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True),
             call(f"{BASE_TOPIC}/version", "v2.0.0", qos=1, retain=True),
         ])
@@ -181,7 +188,7 @@ class MQTTTests(unittest.TestCase):
         env = sensors.EnviroData(temperature=30, humidity=35)
         offline = self.publish(manager, enviro=env, scd41=None, pms5003=None)
         self.assertEqual(offline["availability"], "online")
-        for sensor in ("scd41", "pms5003"):
+        for sensor in ("scd41", "scd41/temperature", "scd41/humidity", "pms5003"):
             self.assertEqual(offline[f"{sensor}/availability"], "offline")
         self.assertEqual(offline["temperature_diagnostic"], 30)
         self.assertEqual(offline["humidity_diagnostic"], 35)
@@ -194,6 +201,25 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(recovered["temperature"], 21)
         self.assertEqual(recovered["humidity"], 48)
         self.assertEqual(recovered["co2"], 701)
+
+    def test_scd41_thermal_availability_tracks_each_measurement(self):
+        """CO2 remains online during settling; publish fresh values before availability."""
+        manager = make_mqtt()
+        settling = self.publish(manager, scd41=sensors.SCD41Data(701, None, None, 987))
+        self.assertEqual(settling["co2"], 701)
+        self.assertEqual(settling["scd41/availability"], "online")
+        for key in ("temperature", "humidity"):
+            self.assertNotIn(key, settling)
+            self.assertEqual(settling[f"scd41/{key}/availability"], "offline")
+        partial = self.publish(manager, scd41=sensors.SCD41Data(702, 21.5, None, 1168))
+        self.assertEqual(partial["scd41/temperature/availability"], "online")
+        self.assertEqual(partial["scd41/humidity/availability"], "offline")
+        self.assertLess(self.client.publish.call_args_list.index(call(f"{BASE_TOPIC}/temperature", 21.5)),
+                        self.client.publish.call_args_list.index(call(
+                            f"{BASE_TOPIC}/scd41/temperature/availability", "online", qos=1, retain=True)))
+        ready = self.publish(manager, scd41=sensors.SCD41Data(703, 21.5, 48, 1173))
+        self.assertEqual(ready["scd41/humidity/availability"], "online")
+        self.assertEqual(ready["humidity"], 48)
 
     def test_zero_and_subzero_readings(self):
         """Zero is a measurement and temperatures may be negative."""
@@ -248,6 +274,8 @@ class MQTTTests(unittest.TestCase):
         """Give the broker time to acknowledge the final retained state."""
         make_mqtt().close()
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
+        for source in ("scd41", "scd41/temperature", "scd41/humidity"):
+            self.client.publish.assert_any_call(f"{BASE_TOPIC}/{source}/availability", "offline", qos=1, retain=True)
         self.client.publish.return_value.wait_for_publish.assert_called_once_with(timeout=2)
         self.client.disconnect.assert_called_once()
         self.client.loop_stop.assert_called_once()

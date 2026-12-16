@@ -186,6 +186,13 @@ class SensorManagerTests(SensorTestCase):
         self.clock.monotonic.return_value = 60
         self.assertIsNone(manager.read_all()["scd41"])
         self.assertEqual(self.scd.call_count, 2)
+        self.assertIsNone(manager.read_all()["scd41"].temperature)
+        driver.measure.side_effect = None
+        driver.measure.return_value = (701, 23.5, 48, 1200)
+        for now in range(65, 240, 5):
+            self.clock.monotonic.return_value = now
+            self.assertIsNone(manager.read_all()["scd41"].temperature)
+        self.clock.monotonic.return_value = 240
         self.assertEqual(manager.read_all()["scd41"].temperature, 21.5)
         self.assertEqual(self.scd.call_count, 2)
         self.assertEqual(driver.set_ambient_pressure.call_args_list, [call(1001), call(1001)])

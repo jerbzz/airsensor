@@ -51,7 +51,11 @@ class MQTTManager:
         self.pms5003_enabled = config["pms5003"]["enabled"]
 
         self.availability_topic = f"{self.base_topic}/availability"
-        self.scd41_availability = f"{self.base_topic}/scd41/availability"
+        self.scd41_availability = {
+            "co2": f"{self.base_topic}/scd41/availability",
+            "temperature": f"{self.base_topic}/scd41/temperature/availability",
+            "humidity": f"{self.base_topic}/scd41/humidity/availability",
+        }
         self.pms5003_availability = f"{self.base_topic}/pms5003/availability"
 
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -75,6 +79,10 @@ class MQTTManager:
             return
 
         logger.info("Connected to MQTT broker")
+        if self.scd41_enabled:
+            # Clear retained availability before making the device online again.
+            for topic in self.scd41_availability.values():
+                client.publish(topic, "offline", qos=1, retain=True)
         client.publish(self.availability_topic, "online", qos=1, retain=True)
         client.publish(f"{self.base_topic}/version", self.version, qos=1, retain=True)
         if self.discovery_enabled:
@@ -91,12 +99,12 @@ class MQTTManager:
 
     def _sensors(self):
         """Declare sensors in the original discovery order."""
-        scd = self.scd41_availability if self.scd41_enabled else None
+        scd = self.scd41_availability if self.scd41_enabled else {}
         if scd:
-            yield Sensor("co2", "CO2", "ppm", "carbon_dioxide", "mdi:molecule-co2", availability=scd)
+            yield Sensor("co2", "CO2", "ppm", "carbon_dioxide", "mdi:molecule-co2", availability=scd["co2"])
 
-        yield Sensor("temperature", "Temperature", "°C", "temperature", availability=scd)
-        yield Sensor("humidity", "Humidity", "%", "humidity", availability=scd)
+        yield Sensor("temperature", "Temperature", "°C", "temperature", availability=scd.get("temperature"))
+        yield Sensor("humidity", "Humidity", "%", "humidity", availability=scd.get("humidity"))
         if scd:
             # The existing unique ID uses "temp", but its state topic uses "temperature".
             yield Sensor("temperature_diagnostic", "Temperature (BME280)", "°C", "temperature",
@@ -158,11 +166,11 @@ class MQTTManager:
     def _publish_values(self, values, availability=None):
         """Publish valid fields independently and report availability for the group."""
         valid = {key: value for key, value in values.items() if value is not None and isfinite(value)}
+        for key, value in valid.items():
+            self.client.publish(f"{self.base_topic}/{key}", _mqtt_value(key, value))
         if availability:
             status = "online" if valid else "offline"
             self.client.publish(availability, status, qos=1, retain=True)
-        for key, value in valid.items():
-            self.client.publish(f"{self.base_topic}/{key}", _mqtt_value(key, value))
 
     def publish_data(self, data: dict[str, Any]):
         """Keep the configured temperature source even during an outage."""
@@ -173,14 +181,9 @@ class MQTTManager:
             self.client.publish(self.availability_topic, "online", qos=1, retain=True)
 
             scd = data.get("scd41")
-            if self.scd41_enabled and scd:
-                self._publish_values({
-                    "co2": scd.co2,
-                    "temperature": scd.temperature,
-                    "humidity": scd.humidity,
-                }, self.scd41_availability)
-            else:
-                self.client.publish(self.scd41_availability, "offline", qos=1, retain=True)
+            for key, topic in self.scd41_availability.items():
+                value = getattr(scd, key) if self.scd41_enabled and scd else None
+                self._publish_values({key: value}, topic)
 
             pm = data.get("pms5003")
             if not self.pms5003_enabled or pm is None:
@@ -210,7 +213,7 @@ class MQTTManager:
         """Wait briefly for the broker to acknowledge the retained offline status."""
         try:
             if self.client.is_connected():
-                for topic in (self.scd41_availability, self.pms5003_availability):
+                for topic in (*self.scd41_availability.values(), self.pms5003_availability):
                     self.client.publish(topic, "offline", qos=1, retain=True)
                 status = self.client.publish(self.availability_topic, "offline", qos=1, retain=True)
                 status.wait_for_publish(timeout=2)
