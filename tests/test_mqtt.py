@@ -51,6 +51,10 @@ class MQTTTests(unittest.TestCase):
                     for topic, entity in entities.items():
                         self.assertEqual(entity["unique_id"], topic.split("/")[2])
                         self.assertEqual(entity["state_class"], "measurement")
+                        if entity.get("device_class") in {"temperature", "humidity", "pressure"}:
+                            self.assertEqual(entity["suggested_display_precision"], 1)
+                        else:
+                            self.assertNotIn("suggested_display_precision", entity)
                         self.assertEqual(entity["device"]["identifiers"], ["airsensor_01"])
                         self.assertEqual(entity["device"]["sw_version"], "v2-dev (abc1234)")
 
@@ -126,7 +130,7 @@ class MQTTTests(unittest.TestCase):
         ])
         manager.publish_data({"scd41": SimpleNamespace(co2=700, temperature=21.23, humidity=45)})
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/co2", 700)
-        self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 21.2)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 21.23)
 
     def test_bme280_is_primary_without_scd41(self):
         """Use the onboard sensor when the CO2 breakout is absent."""
@@ -137,6 +141,27 @@ class MQTTTests(unittest.TestCase):
         manager.publish_data({"enviro": env})
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 20)
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/humidity", 50)
+
+    def test_measurement_precision(self):
+        """Round only the MQTT payload, including primary and diagnostic temperatures."""
+        env = sensors.EnviroData(temperature=-3.456, humidity=48.327, pressure=1001.784,
+                                 lux=18.123, oxidising=1000.123, reducing=2000.678, nh3=3000.456)
+        scd = sensors.SCD41Data(co2=701, temperature=21.876, humidity=50.234, timestamp=987)
+        pm = sensors.PMS5003Data(pm1=0, pm25=7, pm10=12)
+        for enabled in (False, True):
+            with self.subTest(scd41=enabled):
+                messages = self.publish(make_mqtt(scd=enabled), enviro=env, scd41=scd, pms5003=pm)
+                suffix = "_diagnostic" if enabled else ""
+                expected = {
+                    f"temperature{suffix}": -3.46, f"humidity{suffix}": 48.33,
+                    "pressure": 1001.78, "lux": 18.1, "oxi": 1000, "red": 2001,
+                    "nh3": 3000, "pm1": 0, "pm25": 7, "pm10": 12,
+                }
+                if enabled:
+                    expected.update(co2=701, temperature=21.88, humidity=50.23)
+                for key, value in expected.items():
+                    self.assertEqual(messages[key], value, key)
+                    self.assertIs(type(messages[key]), type(value), key)
 
     def test_zero_particulates_are_valid(self):
         """Distinguish clean air from missing measurements."""

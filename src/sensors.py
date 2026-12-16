@@ -132,8 +132,8 @@ class SCD41Sensor:
         co2, temperature, humidity, timestamp = sample
         self.latest = SCD41Data(
             co2=int(co2),
-            temperature=round(temperature - self.config.get("temperature_offset", 4.0), 1),
-            humidity=round(humidity, 1),
+            temperature=temperature - self.config.get("temperature_offset", 4.0),
+            humidity=humidity,
             timestamp=timestamp,
         )
         # Allow two normal five-second cycles before discarding a stalled reading.
@@ -223,9 +223,9 @@ class BME280Sensor:
     def read_into(self, data: EnviroData) -> None:
         """Refresh once because each Pimoroni getter would repeat the hardware read."""
         self.sensor.update_sensor()
-        data.temperature = round(self.sensor.temperature, 1)
-        data.humidity = round(self.sensor.humidity, 1)
-        data.pressure = round(self.sensor.pressure, 1)
+        data.temperature = self.sensor.temperature
+        data.humidity = self.sensor.humidity
+        data.pressure = self.sensor.pressure
 
 
 class MICS6814Sensor:
@@ -243,9 +243,9 @@ class MICS6814Sensor:
     def read_into(self, data: EnviroData) -> None:
         """Record each resistance in ohms."""
         gas = self.sensor.read_all()
-        data.oxidising = round(gas.oxidising, 0)
-        data.reducing = round(gas.reducing, 0)
-        data.nh3 = round(gas.nh3, 0)
+        data.oxidising = gas.oxidising
+        data.reducing = gas.reducing
+        data.nh3 = gas.nh3
 
 
 class LTR559Sensor:
@@ -259,7 +259,7 @@ class LTR559Sensor:
     def read_into(self, data: EnviroData) -> None:
         """Record light in lux and the raw proximity value."""
         self.sensor.update_sensor()
-        data.lux = round(self.sensor.get_lux(passive=True), 1)
+        data.lux = self.sensor.get_lux(passive=True)
         data.proximity = self.sensor.get_proximity(passive=True)
 
 

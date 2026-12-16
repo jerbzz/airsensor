@@ -61,6 +61,10 @@ Home Assistant recorded varying readings four minutes apart. Interrupting UART r
 
 **Verified locally.** One driver update supplies temperature, humidity and pressure. All 67 tests passed. With simulated hardware, Pimoroni's 1.0.0 driver read the data register once per sample, down from three times. Confirm all three readings on the Pi.
 
+## Phase 2.4a.1 - measurement precision
+
+**Verified locally.** Preserve driver precision during acquisition. Publish temperature, humidity and pressure to two decimal places, lux to one and gas resistance to whole ohms. CO2 and PM remain integers. Suggest one decimal place in Home Assistant for temperature, humidity and pressure. Use one decimal place on the LCD where space permits. All 70 tests passed. Confirm the LCD, journal and MQTT values on the Pi.
+
 ## Next steps
 
 1. Check rollback and the GitHub archive stamp on the next full install.

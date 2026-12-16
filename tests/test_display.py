@@ -105,11 +105,30 @@ class DisplayTests(unittest.TestCase):
         self.display.update({})
         self.display.disp.display.assert_not_called()
 
+    def test_environmental_display_precision(self):
+        """Keep one decimal place on the temperature, weather and summary screens."""
+        del self.display._render_baro
+        self.display.fonts["large"] = Mock()
+        env = SimpleNamespace(temperature=21.876, humidity=48.327, pressure=1001.784, lux=18.123)
+        scd = SimpleNamespace(co2=701, temperature=20.234, humidity=50.678)
+        for screen, expected in (
+            ("temp", ("21.9°C", "48.3%", "20.2°C", "50.7%")),
+            ("baro", ("1001.8", "Light: 18.1 lux")),
+            ("summary", ("Temp: 20.2°C", "RH: 50.7%")),
+        ):
+            with self.subTest(screen=screen):
+                self.display.screens = [screen]
+                self.display.draw.text.reset_mock()
+                self.display.update({"enviro": env, "scd41": scd})
+                labels = [message.args[1] for message in self.display.draw.text.call_args_list]
+                for label in expected:
+                    self.assertIn(label, labels)
+
     def test_partial_readings_keep_valid_text(self):
         """Exercise actual format strings without needing an LCD."""
         cases = [
             ("temp", SimpleNamespace(temperature=21.5, humidity=None), "21.5"),
-            ("temp", SimpleNamespace(temperature=float("nan"), humidity=0), "0%"),
+            ("temp", SimpleNamespace(temperature=float("nan"), humidity=0), "0.0%"),
             ("gas", SimpleNamespace(oxidising=1000, reducing=None, nh3=3000), "3000"),
             ("gas", SimpleNamespace(oxidising=None, reducing=2000, nh3=float("inf")), "2000"),
         ]

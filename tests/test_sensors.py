@@ -8,21 +8,21 @@ from tests.sensor_support import SensorTestCase, sensors
 class SensorTests(SensorTestCase):
     """Each driver has its own units, field mapping and precision."""
 
-    def test_bme280_rounds_one_sample(self):
-        """Read all three measurements from one update and round to one decimal place."""
+    def test_bme280_preserves_one_sample(self):
+        """Read all three measurements from one update without rounding."""
         self.bme.temperature = 21.56
         self.bme.humidity = 48.32
         self.bme.pressure = 1001.78
         env = self.manager().read_all()["enviro"]
         self.bme.update_sensor.assert_called_once_with()
-        self.assertEqual(env.temperature, 21.6)
-        self.assertEqual(env.humidity, 48.3)
-        self.assertEqual(env.pressure, 1001.8)
+        self.assertEqual(env.temperature, 21.56)
+        self.assertEqual(env.humidity, 48.32)
+        self.assertEqual(env.pressure, 1001.78)
 
     def test_ltr559_light_and_proximity(self):
         """Zero lux is a valid reading in darkness."""
         manager = self.manager()
-        for lux in (18, 0):
+        for lux in (18.123, 0):
             with self.subTest(lux=lux):
                 self.light.get_lux.return_value = lux
                 env = manager.read_all()["enviro"]
@@ -30,11 +30,14 @@ class SensorTests(SensorTestCase):
                 self.assertEqual(env.proximity, 42)
 
     def test_mics6814_resistances(self):
-        """Keep the three resistance channels distinct."""
+        """Keep the three resistance channels distinct and unrounded."""
+        self.gas.read_all.return_value.oxidising = 1000.123
+        self.gas.read_all.return_value.reducing = 2000.456
+        self.gas.read_all.return_value.nh3 = 3000.789
         env = self.manager().read_all()["enviro"]
-        self.assertEqual(env.oxidising, 1000)
-        self.assertEqual(env.reducing, 2000)
-        self.assertEqual(env.nh3, 3000)
+        self.assertEqual(env.oxidising, 1000.123)
+        self.assertEqual(env.reducing, 2000.456)
+        self.assertEqual(env.nh3, 3000.789)
 
     def test_scd41_measurement(self):
         """Apply the configured 2 degree offset and retain the sensor timestamp."""
@@ -43,8 +46,8 @@ class SensorTests(SensorTestCase):
         driver.measure.return_value = (701, 23.56, 48.32, 987)
         sample = manager.read_all()["scd41"]
         self.assertEqual(sample.co2, 701)
-        self.assertEqual(sample.temperature, 21.6)
-        self.assertEqual(sample.humidity, 48.3)
+        self.assertAlmostEqual(sample.temperature, 21.56)
+        self.assertEqual(sample.humidity, 48.32)
         self.assertEqual(sample.timestamp, 987)
 
     def test_pms5003_particle_sizes(self):

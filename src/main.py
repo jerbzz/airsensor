@@ -215,15 +215,15 @@ class Airsensor:
     @staticmethod
     def _log_readings(data: dict):
         """Log available measurements, keeping gas resistance in kilohms."""
-        def value(number, unit, scale=1):
+        def value(number, unit, decimals=0, scale=1):
             if number is None or not isfinite(number):
                 return "--"
-            return f"{number / scale:g} {unit}"
+            return f"{number / scale:.{decimals}f} {unit}"
 
         scd = data.get("scd41")
         if scd:
             logger.info("SCD41: CO2 = %s, T = %s, RH = %s",
-                        value(scd.co2, "ppm"), value(scd.temperature, "°C"), value(scd.humidity, "%"))
+                        value(scd.co2, "ppm"), value(scd.temperature, "°C", 2), value(scd.humidity, "%", 2))
 
         pm = data.get("pms5003")
         if pm and not pm.cached:
@@ -232,10 +232,10 @@ class Airsensor:
 
         env = data.get("enviro")
         if env:
-            logger.info("Enviro+: P = %s, L = %s", value(env.pressure, "hPa"), value(env.lux, "lux"))
+            logger.info("Enviro+: P = %s, L = %s", value(env.pressure, "hPa", 2), value(env.lux, "lux", 1))
             logger.info("MICS6814: Oxi = %s, Red = %s, NH3 = %s",
-                        value(env.oxidising, "kΩ", 1000), value(env.reducing, "kΩ", 1000),
-                        value(env.nh3, "kΩ", 1000))
+                        value(env.oxidising, "kΩ", 3, scale=1000), value(env.reducing, "kΩ", 3, scale=1000),
+                        value(env.nh3, "kΩ", 3, scale=1000))
 
     def _log_data(self, data: dict):
         """Log sensor data to file"""

@@ -143,6 +143,19 @@ class ApplicationTests(SensorTestCase):
         self.assertNotIn("humidity_diagnostic", published)
         self.assertEqual(published.get("lux"), 18)
 
+    def test_log_measurement_precision(self):
+        """The journal should report the same precision as MQTT, with gas in kilohms."""
+        data = {
+            "scd41": sensors.SCD41Data(701, 21.876, 48.327, 987),
+            "enviro": sensors.EnviroData(pressure=1001.784, lux=18.123,
+                                         oxidising=84961.43, reducing=None, nh3=3000.789),
+        }
+        with self.assertLogs(self.main.logger, level="INFO") as logs:
+            self.app._log_readings(data)
+        self.assertIn("CO2 = 701 ppm, T = 21.88 °C, RH = 48.33 %", logs.output[0])
+        self.assertIn("P = 1001.78 hPa, L = 18.1 lux", logs.output[1])
+        self.assertIn("Oxi = 84.961 kΩ, Red = --, NH3 = 3.001 kΩ", logs.output[2])
+
     def test_light_publication_resumes_after_failure(self):
         """An outage should neither repeat a stale reading nor suppress a later zero."""
         self.app.sensors = self.manager(scd=True, pm=True)

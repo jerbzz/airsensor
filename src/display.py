@@ -250,7 +250,7 @@ class DisplayManager:
                 continue
             self.draw.text((5, y), label, font=self.fonts['tiny'], fill=(100, 100, 100))
             temp = _text(source.temperature, "°C", 1)
-            humidity = _text(source.humidity, "%")
+            humidity = _text(source.humidity, "%", 1)
             self.draw.text((10, y + 12), temp, font=self.fonts['medium'], fill=(255, 150, 0))
             self.draw.text((90, y + 12), humidity, font=self.fonts['medium'], fill=(100, 200, 255))
             y += 30
@@ -321,12 +321,12 @@ class DisplayManager:
         self.draw.text((5, 2), "Weather", font=self.fonts['small'], fill=(200, 200, 200))
 
         # Pressure (large)
-        self.draw.text((10, 25), _text(enviro.pressure), font=self.fonts['large'], fill=(255, 255, 255))
-        self.draw.text((100, 32), "hPa", font=self.fonts['small'], fill=(150, 150, 150))
+        self.draw.text((10, 25), _text(enviro.pressure, decimals=1), font=self.fonts['large'], fill=(255, 255, 255))
+        self.draw.text((110, 32), "hPa", font=self.fonts['small'], fill=(150, 150, 150))
 
         # Light level
         if _valid(enviro.lux):
-            self.draw.text((5, 58), f"Light: {enviro.lux:.0f} lux", font=self.fonts['tiny'], fill=(200, 200, 100))
+            self.draw.text((5, 58), f"Light: {enviro.lux:.1f} lux", font=self.fonts['tiny'], fill=(200, 200, 100))
 
     def _render_summary(self, data: dict[str, Any]):
         """Render all-in-one summary screen"""
@@ -353,7 +353,7 @@ class DisplayManager:
 
         # Humidity
         if scd41 and _valid(scd41.humidity):
-            self.draw.text((5, y), f"RH: {scd41.humidity:.0f}%", font=self.fonts['tiny'], fill=(100, 200, 255))
+            self.draw.text((5, y), f"RH: {scd41.humidity:.1f}%", font=self.fonts['tiny'], fill=(100, 200, 255))
             y += 11
 
         # PM2.5

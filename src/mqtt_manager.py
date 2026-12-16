@@ -15,6 +15,15 @@ import paho.mqtt.client as mqtt
 logger = logging.getLogger(__name__)
 
 
+def _mqtt_value(key, value):
+    """Round only at publication, preserving integer measurements."""
+    if key in {"oxi", "red", "nh3"}:
+        return round(value)
+    if key == "lux":
+        return round(value, 1)
+    return round(value, 2)
+
+
 @dataclass(frozen=True)
 class Sensor:
     """Home Assistant discovery metadata for one measurement."""
@@ -129,6 +138,8 @@ class MQTTManager:
             if sensor.device_class:
                 payload["device_class"] = sensor.device_class
             payload["state_class"] = "measurement"
+            if sensor.device_class in {"temperature", "humidity", "pressure"}:
+                payload["suggested_display_precision"] = 1
             if sensor.icon:
                 payload["icon"] = sensor.icon
             if sensor.diagnostic_id:
@@ -151,7 +162,7 @@ class MQTTManager:
             status = "online" if valid else "offline"
             self.client.publish(availability, status, qos=1, retain=True)
         for key, value in valid.items():
-            self.client.publish(f"{self.base_topic}/{key}", round(value, 1))
+            self.client.publish(f"{self.base_topic}/{key}", _mqtt_value(key, value))
 
     def publish_data(self, data: dict[str, Any]):
         """Keep the configured temperature source even during an outage."""
