@@ -116,16 +116,18 @@ class SCD41Sensor:
     def __init__(self, config: dict[str, Any]):
         from scd4x import SCD4X
 
-        self.software_offset = config.get("temperature_offset", 4.0)
+        temperature_offset = config.get("temperature_offset", 6.5)
         self.latest = None
         self.valid_until = 0
         self.last_pressure = None
         self.sensor = SCD4X(quiet=False)
         try:
-            self._log_calibration()
-            self.sensor.set_altitude(config.get("altitude", 0))
             # The pinned driver does not wait for these compensation commands to finish.
+            self.sensor.set_temperature_offset(temperature_offset)
             time.sleep(0.001)
+            self.sensor.set_altitude(config.get("altitude", 0))
+            time.sleep(0.001)
+            self._log_asc()
             self.sensor.start_periodic_measurement()
             started_at = time.monotonic()
             self.measurement_deadline = started_at + self.MEASUREMENT_TIMEOUT_SECONDS
@@ -134,16 +136,8 @@ class SCD41Sensor:
             self.sensor.bus.close()
             raise
 
-    def _log_calibration(self):
-        """Read each setting independently while the sensor is idle."""
-        try:
-            offset = self.sensor.get_temperature_offset()
-        except (OSError, ValueError) as error:
-            logger.warning("Could not read SCD41 native temperature offset: %s", error)
-        else:
-            logger.info("SCD41 temperature offsets: native %.2f C, software %.2f C",
-                        offset, self.software_offset)
-
+    def _log_asc(self):
+        """Read automatic self-calibration status while the sensor is idle."""
         try:
             enabled = self.sensor.get_automatic_self_calibration_enabled()
         except (OSError, ValueError) as error:
@@ -173,7 +167,7 @@ class SCD41Sensor:
         settled = now >= self.settled_at
         self.latest = SCD41Data(
             co2=int(co2),
-            temperature=temperature - self.software_offset if settled else None,
+            temperature=temperature if settled else None,
             humidity=humidity if settled else None,
             timestamp=timestamp,
         )
@@ -247,10 +241,11 @@ class PMS5003Sensor:
 class BME280Sensor:
     """Temperature, humidity and pressure on the Enviro+."""
 
-    def __init__(self):
+    def __init__(self, temperature_offset: float):
         from bme280 import BME280
         from smbus2 import SMBus
 
+        self.temperature_offset = temperature_offset
         self.bus = SMBus(1)
         try:
             self.sensor = BME280(i2c_dev=self.bus)
@@ -265,7 +260,8 @@ class BME280Sensor:
     def read_into(self, data: EnviroData) -> None:
         """Refresh once because each Pimoroni getter would repeat the hardware read."""
         self.sensor.update_sensor()
-        data.temperature = self.sensor.temperature
+        temperature = self.sensor.temperature
+        data.temperature = temperature - self.temperature_offset if temperature is not None else None
         data.humidity = self.sensor.humidity
         data.pressure = self.sensor.pressure
 
@@ -330,6 +326,7 @@ class SensorManager:
     def __init__(self, config: dict[str, Any]):
         scd = config.get("scd41", {})
         pm = config.get("pms5003", {})
+        bme_offset = config.get("bme280", {}).get("temperature_offset", 9.7)
         self.scd41 = None
         self.pms5003 = None
         if scd.get("enabled", True):
@@ -338,7 +335,7 @@ class SensorManager:
             self.pms5003 = ManagedSensor("PMS5003", partial(PMS5003Sensor, pm))
 
         board = [
-            ManagedSensor("BME280", BME280Sensor),
+            ManagedSensor("BME280", partial(BME280Sensor, bme_offset)),
             ManagedSensor("MICS6814", MICS6814Sensor),
         ]
         light = ManagedSensor("LTR559", LTR559Sensor)

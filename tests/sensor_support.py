@@ -20,7 +20,6 @@ class SensorTestCase(unittest.TestCase):
         self.gas.read_all.return_value = SimpleNamespace(oxidising=1000, reducing=2000, nh3=3000)
         self.scd = Mock()
         self.scd.return_value.measure.return_value = None
-        self.scd.return_value.get_temperature_offset.return_value = 4.0
         self.pm = Mock()
         particles = {1.0: 3, 2.5: 7, 10: 12}
         reading = self.pm.return_value.read.return_value
@@ -43,6 +42,6 @@ class SensorTestCase(unittest.TestCase):
     def manager(self, *, scd=False, pm=False):
         """Use normal configuration switches, without PM sleep between test reads."""
         return sensors.SensorManager({
-            "scd41": {"enabled": scd, "temperature_offset": 2},
+            "scd41": {"enabled": scd},
             "pms5003": {"enabled": pm, "pm_sleep_enabled": False, "pm_warmup_time": 0},
         })

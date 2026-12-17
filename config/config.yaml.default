@@ -4,11 +4,14 @@ general:
   log_level: WARNING  # DEBUG, INFO, WARNING, ERROR
   update_interval: 20  # seconds between sensor readings
 
+bme280:
+  temperature_offset: 9.7  # software offset in °C
+
 # SCD41 CO2 Sensor Settings (Optional Add-on - connect to GPIO breakouts on Enviro+)
 scd41:
   enabled: false  # Set to true if you have the SCD41 sensor
   altitude: 0  # metres above sea level (before live BME280 pressure is available)
-  temperature_offset: 2.0  # degrees C to compensate for self-heating
+  temperature_offset: 6.5  # native sensor offset in °C
 
  # PMS5003 Particulate Matter Sensor (Optional Add-on)
 pms5003:

@@ -85,7 +85,7 @@ class SensorManagerTests(SensorTestCase):
                     driver.measure.return_value = (701, 23.5, 48, 987)
                     manager = self.manager(scd=scd, pm=pm)
                     data = manager.read_all()
-                    self.assertEqual(data["enviro"].temperature, 21.5)
+                    self.assertAlmostEqual(data["enviro"].temperature, 11.8)
                     self.assertEqual(data["enviro"].oxidising, 1000)
                     self.assertEqual(data["enviro"].lux, 18)
                     self.assertEqual(data["scd41"] is not None, scd)
@@ -122,7 +122,7 @@ class SensorManagerTests(SensorTestCase):
     def test_failed_bme280_update_does_not_reuse_previous_values(self):
         """A failed hardware read leaves the other onboard sensors available."""
         manager = self.manager()
-        self.assertEqual(manager.read_all()["enviro"].temperature, 21.5)
+        self.assertAlmostEqual(manager.read_all()["enviro"].temperature, 11.8)
         self.bme.update_sensor.side_effect = OSError("I2C failure")
         env = manager.read_all()["enviro"]
         self.assertEqual((env.temperature, env.humidity, env.pressure), (None, None, None))
@@ -153,7 +153,7 @@ class SensorManagerTests(SensorTestCase):
         sys.modules["bme280"].BME280.assert_called_once()
         self.pm.assert_called_once()
         self.scd.assert_called_once()
-        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 2)
+        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 3)
 
     def test_scd41_first_measurement_timeout_recovers(self):
         """A responsive driver that never produces data must still be retried."""
@@ -193,10 +193,10 @@ class SensorManagerTests(SensorTestCase):
             self.clock.monotonic.return_value = now
             self.assertIsNone(manager.read_all()["scd41"].temperature)
         self.clock.monotonic.return_value = 240
-        self.assertEqual(manager.read_all()["scd41"].temperature, 21.5)
+        self.assertEqual(manager.read_all()["scd41"].temperature, 23.5)
         self.assertEqual(self.scd.call_count, 2)
         self.assertEqual(driver.set_ambient_pressure.call_args_list, [call(1001), call(1001)])
-        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 4)
+        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 6)
 
     def test_scd41_continues_during_bme280_outage(self):
         """Retain the last compensation until the board supplies valid pressure again."""

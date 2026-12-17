@@ -74,7 +74,7 @@ Home Assistant requires an MQTT broker and its MQTT integration.
 scd41:
   enabled: true
   altitude: 0  # Metres above sea level (used before live pressure is available)
-  temperature_offset: 2.0  # Additional software correction in °C
+  temperature_offset: 6.5  # Native sensor offset in °C
 ```
 
 The SCD41 uses live BME280 pressure when available, overriding altitude-based compensation.
@@ -86,10 +86,8 @@ readings continue normally. A missing SCD41 measurement expires after 10 seconds
 after 20 seconds without a new sample, the driver is reopened following the normal
 60-second retry delay.
 
-At startup, the INFO log reports the native and software temperature offsets and whether
-automatic CO2 self-calibration (ASC) is enabled. Airsensor leaves these sensor settings
-unchanged. A failed diagnostic logs a warning and startup continues. The journal also includes
-BME280 temperature and humidity for comparison. For manually configured MQTT sensors,
+At startup, the INFO log reports whether automatic CO2 self-calibration (ASC) is enabled.
+The journal also includes BME280 temperature and humidity for comparison. For manually configured MQTT sensors,
 the SCD41 temperature and humidity availability topics are now respectively
 `<base_topic>/scd41/temperature/availability` and `<base_topic>/scd41/humidity/availability`.
 CO2 availability and all measurement topics are unchanged; MQTT discovery updates automatically.
@@ -231,11 +229,10 @@ i2cdetect -y 1
 
 ### High Temperature Readings
 
-Airsensor subtracts `temperature_offset` from the SCD41 temperature after the sensor's
-own correction. This software adjustment leaves humidity unchanged. The supplied
-configuration uses 2.0 °C. Omitting the key retains the historical 4.0 °C adjustment.
-Set it to 0 to see the sensor's own temperature reading. Before changing the offset,
-compare stable readings with a nearby reference away from heat sources.
+The defaults come from measurements on real hardware. `scd41.temperature_offset`
+(6.5 °C) sets the sensor's native offset at startup. `bme280.temperature_offset`
+(9.7 °C) is subtracted from the BME280 temperature in software. When upgrading,
+review any existing `scd41.temperature_offset` because it now sets the native offset.
 
 ### MQTT Not Connecting
 

@@ -77,13 +77,19 @@ Home Assistant recorded varying readings four minutes apart. Interrupting UART r
 
 **Verified locally.** Log automatic self-calibration (ASC) status independently of the temperature offsets. A failed diagnostic leaves measurements running. All 84 tests passed. The pinned driver reported both ASC states on a simulated bus. Confirm the actual ASC state and offsets in the Pi journal.
 
+## Phase 2.4d.2–3 - temperature compensation
+
+**Verified locally.** The SCD41 uses a single native offset, and the BME280 uses a
+software offset. The defaults are 6.5 °C and 9.7 °C respectively. All 82 tests passed.
+Verify both offsets on the Pi.
+
 ## Next steps
 
 1. Check rollback and the GitHub archive stamp on the next full install.
 2. Test cold boot and a broker outage on the Pi. Home Assistant recorded an 80-second SCD41 outage and recovery while other sensors continued reporting.
 3. **Display on the Pi** - Holding the LTR559 on `187707a` kept the current screen selected while values refreshed. Check withdrawal, rotation, temperature row, one-second PM age and light response, including during a UART timeout. Confirm MQTT frequency at the broker.
 4. **Phase 2.4c hardware verification** - Verify SCD41 cold boot, service restart, recovery after an interruption and settling against HA history. Check that temperature/humidity remain unavailable while CO2 continues reporting, without a transient stale reading on MQTT reconnect.
-5. **Phase 2.4d.2** - Compare stable temperature and humidity against two nearby references over the same interval. Check their agreement before averaging. **2.4d.3** - Agree how to migrate the software correction to a native offset before changing compensation.
+5. **Phase 2.4d.2–3** - Verify the native SCD41 and software BME280 offsets on the Pi and compare humidity against both references.
 6. **Phase 2.4e** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.
 7. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
 

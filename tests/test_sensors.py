@@ -8,14 +8,14 @@ from tests.sensor_support import SensorTestCase, sensors
 class SensorTests(SensorTestCase):
     """Each driver has its own units, field mapping and precision."""
 
-    def test_bme280_preserves_one_sample(self):
-        """Read all three measurements from one update without rounding."""
+    def test_bme280_applies_software_offset(self):
+        """Subtract the software offset from temperature in one driver update."""
         self.bme.temperature = 21.56
         self.bme.humidity = 48.32
         self.bme.pressure = 1001.78
         env = self.manager().read_all()["enviro"]
         self.bme.update_sensor.assert_called_once_with()
-        self.assertEqual(env.temperature, 21.56)
+        self.assertAlmostEqual(env.temperature, 11.86)
         self.assertEqual(env.humidity, 48.32)
         self.assertEqual(env.pressure, 1001.78)
 
@@ -40,38 +40,28 @@ class SensorTests(SensorTestCase):
         self.assertEqual(env.nh3, 3000.789)
 
     def test_scd41_measurement(self):
-        """Apply the configured 2 degree offset and retain the sensor timestamp."""
+        """Use the driver's temperature directly and retain the sensor timestamp."""
         manager = self.manager(scd=True)
         driver = self.scd.return_value
         driver.measure.return_value = (701, 23.56, 48.32, 987)
         self.clock.monotonic.return_value = 180
         sample = manager.read_all()["scd41"]
         self.assertEqual(sample.co2, 701)
-        self.assertAlmostEqual(sample.temperature, 21.56)
+        self.assertEqual(sample.temperature, 23.56)
         self.assertEqual(sample.humidity, 48.32)
         self.assertEqual(sample.timestamp, 987)
 
-    def test_scd41_sets_altitude_before_starting(self):
-        """Altitude is a separate command, measured in metres rather than hPa."""
+    def test_scd41_applies_native_offset_before_starting(self):
+        """Set the native temperature offset and altitude before sampling."""
         sensors.SCD41Sensor({"altitude": 123})
         driver = self.scd.return_value
         self.assertEqual(driver.method_calls, [
-            call.get_temperature_offset(),
-            call.get_automatic_self_calibration_enabled(),
+            call.set_temperature_offset(6.5),
             call.set_altitude(123),
+            call.get_automatic_self_calibration_enabled(),
             call.start_periodic_measurement(),
         ])
-        self.clock.sleep.assert_called_once_with(0.001)
-
-    def test_scd41_reports_both_offsets_without_changing_them(self):
-        """Log the existing on-chip setting and the separate software adjustment."""
-        driver = self.scd.return_value
-        driver.get_temperature_offset.return_value = 3.75
-        with self.assertLogs("src.sensors", level="INFO") as logs:
-            sensors.SCD41Sensor({"temperature_offset": 2.0})
-        self.assertIn("native 3.75 C, software 2.00 C", logs.output[0])
-        driver.set_temperature_offset.assert_not_called()
-        driver.persist_settings.assert_not_called()
+        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 2)
 
     def test_scd41_reports_asc_without_changing_it(self):
         driver = self.scd.return_value
@@ -84,7 +74,7 @@ class SensorTests(SensorTestCase):
         driver.set_automatic_self_calibration_enabled.assert_not_called()
         driver.persist_settings.assert_not_called()
 
-    def test_scd41_asc_failure_preserves_measurements_and_legacy_offset(self):
+    def test_scd41_asc_failure_preserves_measurements(self):
         driver = self.scd.return_value
         driver.get_automatic_self_calibration_enabled.side_effect = ValueError("Invalid CRC")
         driver.measure.return_value = (701, 23.5, 48, 987)
@@ -92,18 +82,7 @@ class SensorTests(SensorTestCase):
             sensor = sensors.SCD41Sensor({})
         self.assertIn("(ASC): Invalid CRC", logs.output[0])
         self.clock.monotonic.return_value = 180
-        self.assertEqual(sensor.read().temperature, 19.5)
-
-    def test_scd41_offset_diagnostic_failure_does_not_prevent_startup(self):
-        """A failed read-only diagnostic is not a measurement failure."""
-        driver = self.scd.return_value
-        driver.get_temperature_offset.side_effect = OSError("I2C failure")
-        driver.measure.return_value = (701, 23.5, 48, 987)
-        with self.assertLogs("src.sensors", level="WARNING"):
-            sensor = sensors.SCD41Sensor({})
-        driver.get_automatic_self_calibration_enabled.assert_called_once()
-        driver.start_periodic_measurement.assert_called_once()
-        self.assertEqual(sensor.read().co2, 701)
+        self.assertEqual(sensor.read().temperature, 23.5)
 
     def test_scd41_uses_live_pressure_in_whole_hpa(self):
         """Only send a compensation command when the rounded pressure changes."""
@@ -115,7 +94,7 @@ class SensorTests(SensorTestCase):
             self.assertEqual(data["enviro"].pressure, pressure)
         self.assertEqual(driver.set_ambient_pressure.call_args_list, [call(1002), call(998)])
         self.assertEqual(driver.measure.call_count, 3)
-        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 3)
+        self.assertEqual(self.clock.sleep.call_args_list, [call(0.001)] * 4)
 
     def test_scd41_skips_missing_and_invalid_pressure(self):
         """Bad pressure cannot prevent CO2 measurements or change compensation."""
@@ -181,14 +160,14 @@ class SensorTests(SensorTestCase):
             self.assertEqual(data["scd41"].co2, 701)
             self.assertIsNone(data["scd41"].temperature)
             self.assertIsNone(data["scd41"].humidity)
-            self.assertEqual(data["enviro"].temperature, 21.5)
+            self.assertAlmostEqual(data["enviro"].temperature, 11.8)
         self.clock.monotonic.return_value = 180
         driver.measure.return_value = None
         self.assertIsNone(manager.read_all()["scd41"].temperature)
         self.clock.monotonic.return_value = 181
         driver.measure.return_value = (702, 23.5, 48, 1168)
         sample = manager.read_all()["scd41"]
-        self.assertEqual((sample.co2, sample.temperature, sample.humidity), (702, 21.5, 48))
+        self.assertEqual((sample.co2, sample.temperature, sample.humidity), (702, 23.5, 48))
 
     def test_scd41_watchdog_is_renewed_by_fresh_measurements(self):
         """Expire the cache and use the watchdog's configured duration in the error."""
