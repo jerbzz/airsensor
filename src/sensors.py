@@ -9,7 +9,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
-from importlib import reload
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -269,21 +268,57 @@ class BME280Sensor:
 class MICS6814Sensor:
     """Gas resistance channels on the Enviro+."""
 
-    def __init__(self):
-        from enviroplus import gas
+    SUPPLY_VOLTAGE = 3.3
+    LOAD_RESISTANCE = 56000
 
-        if not gas.available():
-            # Enviro+ 1.0.2 caches failed setup at module level. Reset it for the next retry.
-            reload(gas)
-            raise OSError("Gas sensor unavailable")
-        self.sensor = gas
+    def __init__(self):
+        from ads1015 import ADS1015
+        from gpiod import LineSettings
+        from gpiod.line import Direction, Value
+        from gpiodevice import get_pin
+        from smbus2 import SMBus
+
+        self.bus = SMBus(1)
+        try:
+            self.adc = ADS1015(i2c_addr=0x49, i2c_dev=self.bus)
+            chip = self.adc.detect_chip_type()
+            self.adc.set_mode("single")
+            self.adc.set_programmable_gain(6.144)
+            self.adc.set_sample_rate(128 if chip == "ADS1115" else 1600)
+            settings = LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)
+            try:
+                self.heater, self.heater_offset = get_pin("GPIO24", "Airsensor gas", settings)
+            except SystemExit as exc:
+                # gpiodevice exits if the pin cannot be found; allow ManagedSensor to retry.
+                raise OSError(f"Gas heater unavailable: {exc}") from exc
+        except Exception:
+            self.bus.close()
+            raise
+
+    def _resistance(self, channel: str) -> float | None:
+        voltage = self.adc.get_voltage(channel)
+        if not 0 < voltage < self.SUPPLY_VOLTAGE:
+            return None
+        # The sensor and 56 kOhm load form a potential divider.
+        return self.LOAD_RESISTANCE * voltage / (self.SUPPLY_VOLTAGE - voltage)
 
     def read_into(self, data: EnviroData) -> None:
         """Record each resistance in ohms."""
-        gas = self.sensor.read_all()
-        data.oxidising = gas.oxidising
-        data.reducing = gas.reducing
-        data.nh3 = gas.nh3
+        data.oxidising = self._resistance("in0/gnd")
+        data.reducing = self._resistance("in1/gnd")
+        data.nh3 = self._resistance("in2/gnd")
+
+    def close(self):
+        """Switch off the heater and release the GPIO and I2C handles."""
+        from gpiod.line import Value
+
+        try:
+            try:
+                self.heater.set_value(self.heater_offset, Value.INACTIVE)
+            finally:
+                self.heater.release()
+        finally:
+            self.bus.close()
 
 
 class LTR559Sensor:

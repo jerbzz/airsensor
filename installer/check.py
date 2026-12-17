@@ -7,7 +7,10 @@ import paho.mqtt.client
 from bme280 import BME280
 from ltr559 import LTR559
 from smbus2 import SMBus
-from enviroplus import gas
+from ads1015 import ADS1015
+from gpiod import LineSettings
+from gpiod.line import Direction, Value
+from gpiodevice import get_pin
 sys.path.insert(0, 'src')
 import main  # pylint: disable=import-error
 

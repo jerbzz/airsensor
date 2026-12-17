@@ -108,7 +108,7 @@ class ApplicationTests(SensorTestCase):
         devices = {
             "BME280": SensorCase(self.bme, "update_sensor", "enviro", "temperature", "temperature_diagnostic", 11.8),
             "LTR559": SensorCase(self.light, "get_lux", "enviro", "lux", "lux", 18),
-            "MICS6814": SensorCase(self.gas, "read_all", "enviro", "oxidising", "oxi", 1000),
+            "MICS6814": SensorCase(self.gas, "get_voltage", "enviro", "oxidising", "oxi", 1000),
             "SCD41": SensorCase(self.scd.return_value, "measure", "scd41", "co2", "co2", 701),
             "PMS5003": SensorCase(self.pm.return_value, "read", "pms5003", "pm25", "pm25", 7),
         }
@@ -253,7 +253,7 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(reports, [10, 30])
         self.app.sensors.read_particles.assert_called_once()
         self.assertEqual(self.bme.update_sensor.call_count, 32)
-        self.assertEqual(self.gas.read_all.call_count, 32)
+        self.assertEqual(self.gas.get_voltage.call_count, 32 * 3)
         self.assertEqual(self.scd.return_value.measure.call_count, 32)
 
     def test_shutdown_during_warmup_leaves_outputs_alone(self):

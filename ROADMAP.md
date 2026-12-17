@@ -83,6 +83,41 @@ Home Assistant recorded varying readings four minutes apart. Interrupting UART r
 software offset. The defaults are 6.5 °C and 9.7 °C respectively. All 82 tests passed.
 Verify both offsets on the Pi.
 
+## Phase 2.4e.1 - direct gas driver
+
+**Verified with local unit tests.** Use the ADS1015 driver directly at address 0x49,
+preserving the Enviro+ 1.0.2 ADC settings, channel mapping and resistance conversion.
+Own the GPIO24 heater and the I2C handles explicitly; release them on failure and
+shutdown. Reject invalid ADC voltages without hiding healthy channels.
+Existing MQTT entities and display units are unchanged.
+
+**Partial Pi verification (2026-12-17).** GPIO24 went low after each close and
+high on reopening in the same process. All three A/B/A runs recorded 60 valid
+comparison samples per channel. The adapter's oxidising median was between the
+two legacy medians. Its reducing and ammonia medians were 14.7% and 5.4% higher
+than the mean of the two legacy medians, with ranges above both legacy runs.
+The channels were still drifting during the comparison windows. A separate
+voltage replay on the Pi matched all 30 resistances exactly across 10 samples.
+This verifies channel mapping and resistance conversion for the captured inputs.
+
+Keep `enviroplus` installed for now. Its metadata also pulls in the ADS1015, GPIO,
+LTR559, BME280, PMS5003 and ST7735 drivers; it adds unused fonts, audio and time/solar
+libraries. After a Pi comparison, declare the actual direct dependencies explicitly
+and compare clean installs before removing the umbrella package and unused system
+packages. Verify the heater's thermal effect on the temperature offsets.
+
+## Phase 2.4e.2 - relative gas response (proposed)
+
+Preserve raw resistances. Evaluate relative change against separate, stable reference
+resistances for each channel: R/R0 for oxidising, R0/R for reducing and ammonia.
+Both ratios increase in the usual response direction and equal 1 at baseline.
+Measure how long the readings take to settle after a cold boot and a service
+restart. Repeat across restarts to see whether the settled baselines return to
+their previous ranges. Record typical indoor/outdoor variation, including
+temperature and humidity. Evaluate baseline drift before selecting baseline
+storage, smoothing or event thresholds. Do not infer gas-specific ppm, TVOC, AQI or
+safety categories from these cross-sensitive channels.
+
 ## Next steps
 
 1. Check rollback and the GitHub archive stamp on the next full install.
@@ -90,7 +125,7 @@ Verify both offsets on the Pi.
 3. **Display on the Pi** - Holding the LTR559 on `187707a` kept the current screen selected while values refreshed. Check withdrawal, rotation, temperature row, one-second PM age and light response, including during a UART timeout. Confirm MQTT frequency at the broker.
 4. **Phase 2.4c hardware verification** - Verify SCD41 cold boot, service restart, recovery after an interruption and settling against HA history. Check that temperature/humidity remain unavailable while CO2 continues reporting, without a transient stale reading on MQTT reconnect.
 5. **Phase 2.4d.2–3** - Verify the native SCD41 and software BME280 offsets on the Pi and compare humidity against both references.
-6. **Phase 2.4e** - Review `LTR559Sensor` and `MICS6814Sensor`. Evaluate reading the gas channels through `ads1015` while retaining dedicated chip drivers. Check heater control, invalid voltages, cleanup and recovery. Compare readings with the existing implementation on the Pi. Audit direct and indirect dependencies and compare clean installs before deciding whether to remove `enviroplus`.
+6. **Phase 2.4e** - Measure gas warm-up and restart repeatability before evaluating relative response. Review LTR559 I2C ownership and compare clean installs before deciding whether to remove `enviroplus`.
 7. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
 
 ## Later phases

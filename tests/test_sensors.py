@@ -1,5 +1,6 @@
 """Check conversion of driver responses into application readings."""
 
+import sys
 from unittest.mock import Mock, call
 
 from tests.sensor_support import SensorTestCase, sensors
@@ -31,13 +32,59 @@ class SensorTests(SensorTestCase):
 
     def test_mics6814_resistances(self):
         """Keep the three resistance channels distinct and unrounded."""
-        self.gas.read_all.return_value.oxidising = 1000.123
-        self.gas.read_all.return_value.reducing = 2000.456
-        self.gas.read_all.return_value.nh3 = 3000.789
+        self.resistances = {"in0/gnd": 1000.123, "in1/gnd": 2000.456, "in2/gnd": 3000.789}
         env = self.manager().read_all()["enviro"]
-        self.assertEqual(env.oxidising, 1000.123)
-        self.assertEqual(env.reducing, 2000.456)
-        self.assertEqual(env.nh3, 3000.789)
+        self.assertAlmostEqual(env.oxidising, 1000.123)
+        self.assertAlmostEqual(env.reducing, 2000.456)
+        self.assertAlmostEqual(env.nh3, 3000.789)
+
+    def test_mics6814_adc_setup_and_cleanup(self):
+        """Match the board's ADC settings and release the heater and bus."""
+        for chip, rate in (("ADS1015", 1600), ("ADS1115", 128)):
+            with self.subTest(chip=chip):
+                self.gas.detect_chip_type.return_value = chip
+                sensor = sensors.MICS6814Sensor()
+                sys.modules["ads1015"].ADS1015.assert_called_with(i2c_addr=0x49, i2c_dev=sensor.bus)
+                self.gas.set_mode.assert_called_with("single")
+                self.gas.set_programmable_gain.assert_called_with(6.144)
+                self.gas.set_sample_rate.assert_called_with(rate)
+                sys.modules["gpiod"].LineSettings.assert_called_with(direction=1, output_value=1)
+                sys.modules["gpiodevice"].get_pin.assert_called_with(
+                    "GPIO24", "Airsensor gas", sys.modules["gpiod"].LineSettings.return_value)
+                sensor.close()
+                self.heater.set_value.assert_called_with(24, 0)
+                self.heater.release.assert_called()
+                sensor.bus.close.assert_called_once()
+
+    def test_mics6814_invalid_voltage_does_not_hide_other_channels(self):
+        """Reject readings at or beyond the supply rails and retain valid neighbours."""
+        sensor = sensors.MICS6814Sensor()
+        for invalid in (0, -0.01, 3.3, 3.4, float("nan"), float("inf")):
+            with self.subTest(voltage=invalid):
+                self.gas.get_voltage.side_effect = [invalid, 1.65, 1.1]
+                env = sensors.EnviroData()
+                sensor.read_into(env)
+                self.assertIsNone(env.oxidising)
+                self.assertAlmostEqual(env.reducing, 56000)
+                self.assertAlmostEqual(env.nh3, 28000)
+
+    def test_mics6814_cleanup_releases_resources_after_heater_error(self):
+        """A failed GPIO write must not prevent release of the remaining resources."""
+        sensor = sensors.MICS6814Sensor()
+        self.heater.set_value.side_effect = OSError("heater failed")
+        with self.assertRaises(OSError):
+            sensor.close()
+        self.heater.release.assert_called_once()
+        sensor.bus.close.assert_called_once()
+
+    def test_mics6814_missing_heater_is_a_recoverable_error(self):
+        """A driver-level SystemExit must not terminate the application."""
+        gpio = sys.modules["gpiodevice"]
+        gpio.get_pin.side_effect = SystemExit("pin unavailable")
+        with self.assertRaisesRegex(OSError, "Gas heater unavailable"):
+            sensors.MICS6814Sensor()
+        bus = sys.modules["ads1015"].ADS1015.call_args.kwargs["i2c_dev"]
+        bus.close.assert_called_once()
 
     def test_scd41_measurement(self):
         """Use the driver's temperature directly and retain the sensor timestamp."""

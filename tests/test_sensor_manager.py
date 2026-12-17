@@ -1,7 +1,7 @@
 """Check which drivers start and how their failures interact."""
 
 import sys
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, call
 
 from tests.sensor_support import SensorTestCase, sensors
 
@@ -86,7 +86,7 @@ class SensorManagerTests(SensorTestCase):
                     manager = self.manager(scd=scd, pm=pm)
                     data = manager.read_all()
                     self.assertAlmostEqual(data["enviro"].temperature, 11.8)
-                    self.assertEqual(data["enviro"].oxidising, 1000)
+                    self.assertAlmostEqual(data["enviro"].oxidising, 1000)
                     self.assertEqual(data["enviro"].lux, 18)
                     self.assertEqual(data["scd41"] is not None, scd)
                     self.assertEqual(data["pms5003"] is not None, pm)
@@ -102,22 +102,35 @@ class SensorManagerTests(SensorTestCase):
 
     def test_gas_failure_preserves_other_readings(self):
         """A gas sensor fault must leave pressure and light available."""
-        self.gas.read_all.side_effect = OSError("I2C failure")
+        self.gas.get_voltage.side_effect = OSError("I2C failure")
         env = self.manager().read_all()["enviro"]
         self.assertIsNone(env.oxidising)
         self.assertEqual(env.pressure, 1001)
         self.assertEqual(env.lux, 18)
 
     def test_missing_gas_at_startup_can_recover(self):
-        """The Enviro+ module remembers a failed setup until it is reloaded."""
-        self.gas.available.side_effect = [False, True]
-        with patch.object(sensors, "reload") as reset:
-            manager = self.manager()
-            self.assertIsNone(manager.read_all()["enviro"].oxidising)
-            self.gas.read_all.assert_not_called()
-            reset.assert_called_once_with(self.gas)
-            self.clock.monotonic.return_value = 60
-            self.assertEqual(manager.read_all()["enviro"].oxidising, 1000)
+        """A missing ADC is reconstructed after the usual retry interval."""
+        self.gas.detect_chip_type.side_effect = [OSError("missing ADC"), "ADS1015"]
+        manager = self.manager()
+        self.assertIsNone(manager.read_all()["enviro"].oxidising)
+        self.gas.get_voltage.assert_not_called()
+        self.clock.monotonic.return_value = 60
+        self.assertAlmostEqual(manager.read_all()["enviro"].oxidising, 1000)
+
+    def test_gas_read_failure_releases_heater_and_retries(self):
+        """Keep completed channels, release the heater, and reopen after a minute."""
+        manager = self.manager()
+        self.gas.get_voltage.side_effect = [1.65, OSError("I2C failure")]
+        env = manager.read_all()["enviro"]
+        self.assertAlmostEqual(env.oxidising, 56000)
+        self.assertIsNone(env.reducing)
+        self.heater.release.assert_called_once()
+        self.gas.get_voltage.side_effect = self.gas_voltage
+        self.clock.monotonic.return_value = 59
+        self.assertIsNone(manager.read_all()["enviro"].oxidising)
+        self.clock.monotonic.return_value = 60
+        self.assertAlmostEqual(manager.read_all()["enviro"].oxidising, 1000)
+        self.assertEqual(sys.modules["ads1015"].ADS1015.call_count, 2)
 
     def test_failed_bme280_update_does_not_reuse_previous_values(self):
         """A failed hardware read leaves the other onboard sensors available."""
@@ -127,7 +140,7 @@ class SensorManagerTests(SensorTestCase):
         env = manager.read_all()["enviro"]
         self.assertEqual((env.temperature, env.humidity, env.pressure), (None, None, None))
         self.assertEqual(env.lux, 18)
-        self.assertEqual(env.nh3, 3000)
+        self.assertAlmostEqual(env.nh3, 3000)
 
     def test_light_recovers_after_read_error(self):
         """A later reading of zero lux is valid after an outage."""
