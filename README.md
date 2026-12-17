@@ -179,6 +179,22 @@ The LCD skips screens without usable readings:
 5. **Weather** - Pressure and light level
 6. **Summary** - All key metrics at once
 
+### Interpreting the gas sensors
+
+The MiCS-6814 measures three gas-sensitive resistances in ohms, not concentrations.
+Oxidising gases such as nitrogen dioxide generally increase the oxidising channel's
+resistance; reducing gases such as carbon monoxide and alcohol vapour generally
+decrease the reducing channel's resistance. The ammonia-sensitive channel also
+responds to other gases, usually with a decrease in resistance.
+
+Use the readings to compare changes over time, not to identify individual gases or
+judge whether the air is safe. Temperature, humidity, heater warm-up, sensor ageing
+and mixtures of gases can all affect the readings. This is not a replacement for a
+certified carbon monoxide alarm or a calibrated gas monitor.
+
+See the [MiCS-6814 datasheet](https://www.sgxsensortech.com/content/uploads/2015/02/1143_Datasheet-MiCS-6814-rev-8.pdf)
+for the sensitivity curves and test conditions.
+
 ## Home Assistant Integration
 
 The monitor automatically creates entities in Home Assistant via MQTT discovery:
