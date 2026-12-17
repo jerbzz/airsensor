@@ -86,6 +86,13 @@ class SensorTests(SensorTestCase):
         bus = sys.modules["ads1015"].ADS1015.call_args.kwargs["i2c_dev"]
         bus.close.assert_called_once()
 
+    def test_ltr559_releases_bus(self):
+        """The dedicated light driver uses an explicitly owned I2C bus."""
+        sensor = sensors.LTR559Sensor()
+        sys.modules["ltr559"].LTR559.assert_called_with(i2c_dev=sensor.bus)
+        sensor.close()
+        sensor.bus.close.assert_called_once()
+
     def test_scd41_measurement(self):
         """Use the driver's temperature directly and retain the sensor timestamp."""
         manager = self.manager(scd=True)

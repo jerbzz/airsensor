@@ -326,8 +326,18 @@ class LTR559Sensor:
 
     def __init__(self):
         from ltr559 import LTR559
+        from smbus2 import SMBus
 
-        self.sensor = LTR559()
+        self.bus = SMBus(1)
+        try:
+            self.sensor = LTR559(i2c_dev=self.bus)
+        except Exception:
+            self.bus.close()
+            raise
+
+    def close(self):
+        """Release this driver's I2C handle before a retry."""
+        self.bus.close()
 
     def read_into(self, data: EnviroData) -> None:
         """Record light in lux and the raw proximity value."""
