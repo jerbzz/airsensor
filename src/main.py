@@ -12,15 +12,13 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent))
-
 import yaml
 from sensors import SensorManager
 from display import DisplayManager
 from mqtt_manager import MQTTManager
 
 logger = logging.getLogger(__name__)
+sys.path.insert(0, str(Path(__file__).parent))
 
 class Airsensor:
     """Main application class"""
@@ -165,7 +163,8 @@ class Airsensor:
 
         env = data['enviro']
         logger.info(f"Enviro+: P = {env.pressure} hPa, L = {env.lux} lux")
-        logger.info(f"MICS6814: Oxi = {env.oxidising / 1000:.0f} kΩ, Red = {env.reducing / 1000:.0f} kΩ, NH₃ = {env.nh3 / 1000:.0f} kΩ")
+        logger.info(f"MICS6814: Oxi = {env.oxidising / 1000:.0f} kΩ, \
+            Red = {env.reducing / 1000:.0f} kΩ, NH₃ = {env.nh3 / 1000:.0f} kΩ")
 
         # Update display
         if self.display:
