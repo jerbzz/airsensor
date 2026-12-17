@@ -116,13 +116,13 @@ class SCD41Sensor:
     def __init__(self, config: dict[str, Any]):
         from scd4x import SCD4X
 
-        self.config = config
+        self.software_offset = config.get("temperature_offset", 4.0)
         self.latest = None
         self.valid_until = 0
         self.last_pressure = None
         self.sensor = SCD4X(quiet=False)
         try:
-            self._log_temperature_offset()
+            self._log_calibration()
             self.sensor.set_altitude(config.get("altitude", 0))
             # The pinned driver does not wait for these compensation commands to finish.
             time.sleep(0.001)
@@ -134,15 +134,22 @@ class SCD41Sensor:
             self.sensor.bus.close()
             raise
 
-    def _log_temperature_offset(self):
-        """Inspect native compensation while idle without altering it."""
+    def _log_calibration(self):
+        """Read each setting independently while the sensor is idle."""
         try:
             offset = self.sensor.get_temperature_offset()
         except (OSError, ValueError) as error:
             logger.warning("Could not read SCD41 native temperature offset: %s", error)
         else:
             logger.info("SCD41 temperature offsets: native %.2f C, software %.2f C",
-                        offset, self.config.get("temperature_offset", 4.0))
+                        offset, self.software_offset)
+
+        try:
+            enabled = self.sensor.get_automatic_self_calibration_enabled()
+        except (OSError, ValueError) as error:
+            logger.warning("Could not read SCD41 automatic self-calibration (ASC): %s", error)
+        else:
+            logger.info("SCD41 automatic self-calibration (ASC): %s", "enabled" if enabled else "disabled")
 
     def read(self, *, pressure: float | None = None) -> SCD41Data | None:
         """Wait for the next cycle if the sensor is still preparing a sample."""
@@ -166,7 +173,7 @@ class SCD41Sensor:
         settled = now >= self.settled_at
         self.latest = SCD41Data(
             co2=int(co2),
-            temperature=temperature - self.config.get("temperature_offset", 4.0) if settled else None,
+            temperature=temperature - self.software_offset if settled else None,
             humidity=humidity if settled else None,
             timestamp=timestamp,
         )

@@ -55,8 +55,12 @@ class SensorTests(SensorTestCase):
         """Altitude is a separate command, measured in metres rather than hPa."""
         sensors.SCD41Sensor({"altitude": 123})
         driver = self.scd.return_value
-        self.assertEqual(driver.method_calls, [call.get_temperature_offset(), call.set_altitude(123),
-                                               call.start_periodic_measurement()])
+        self.assertEqual(driver.method_calls, [
+            call.get_temperature_offset(),
+            call.get_automatic_self_calibration_enabled(),
+            call.set_altitude(123),
+            call.start_periodic_measurement(),
+        ])
         self.clock.sleep.assert_called_once_with(0.001)
 
     def test_scd41_reports_both_offsets_without_changing_them(self):
@@ -69,6 +73,27 @@ class SensorTests(SensorTestCase):
         driver.set_temperature_offset.assert_not_called()
         driver.persist_settings.assert_not_called()
 
+    def test_scd41_reports_asc_without_changing_it(self):
+        driver = self.scd.return_value
+        for enabled, status in ((True, "enabled"), (False, "disabled")):
+            with self.subTest(enabled=enabled):
+                driver.get_automatic_self_calibration_enabled.return_value = enabled
+                with self.assertLogs("src.sensors", level="INFO") as logs:
+                    sensors.SCD41Sensor({})
+                self.assertIn(f"(ASC): {status}", logs.output[-1])
+        driver.set_automatic_self_calibration_enabled.assert_not_called()
+        driver.persist_settings.assert_not_called()
+
+    def test_scd41_asc_failure_preserves_measurements_and_legacy_offset(self):
+        driver = self.scd.return_value
+        driver.get_automatic_self_calibration_enabled.side_effect = ValueError("Invalid CRC")
+        driver.measure.return_value = (701, 23.5, 48, 987)
+        with self.assertLogs("src.sensors", level="WARNING") as logs:
+            sensor = sensors.SCD41Sensor({})
+        self.assertIn("(ASC): Invalid CRC", logs.output[0])
+        self.clock.monotonic.return_value = 180
+        self.assertEqual(sensor.read().temperature, 19.5)
+
     def test_scd41_offset_diagnostic_failure_does_not_prevent_startup(self):
         """A failed read-only diagnostic is not a measurement failure."""
         driver = self.scd.return_value
@@ -76,6 +101,7 @@ class SensorTests(SensorTestCase):
         driver.measure.return_value = (701, 23.5, 48, 987)
         with self.assertLogs("src.sensors", level="WARNING"):
             sensor = sensors.SCD41Sensor({})
+        driver.get_automatic_self_calibration_enabled.assert_called_once()
         driver.start_periodic_measurement.assert_called_once()
         self.assertEqual(sensor.read().co2, 701)
 
