@@ -103,7 +103,7 @@ class Airsensor:
             logger.info("Initialisation complete!")
 
         except Exception as e:
-            logger.error(f"Initialisation failed: {e}")
+            logger.error("Initialisation failed: %s", e)
             raise
 
     def run(self):
@@ -111,8 +111,8 @@ class Airsensor:
         self.running = True
 
         logger.info("Starting main loop...")
-        logger.info(f"Update interval: {self.update_interval}s")
-        logger.info(f"Display cycle time: {self.display_cycle_time}s")
+        logger.info("Update interval: %ss", self.update_interval)
+        logger.info(f"Display cycle time: %ss", self.display_cycle_time)
 
         try:
             while self.running:
@@ -134,7 +134,7 @@ class Airsensor:
         except KeyboardInterrupt:
             logger.info("Keyboard interrupt received")
         except Exception as e:
-            logger.error(f"Error in main loop: {e}", exc_info=True)
+            logger.error("Error in main loop: %s", e, exc_info=True)
         finally:
             self.stop()
 
