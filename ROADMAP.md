@@ -127,7 +127,7 @@ safety categories from these cross-sensitive channels.
 4. **Phase 2.4c hardware verification** - Home Assistant recorded CO2 during settling after cold boot and service restart on `a00c68f`. Temperature and humidity resumed together after the settling window. A previous 80-second SCD41 outage recovered while other sensors continued reporting. Check for transient stale readings on MQTT reconnect during settling.
 5. **Phase 2.4d.2–3** - Verify the native SCD41 and software BME280 offsets on the Pi and compare humidity against both references.
 6. **Phase 2.4e** - Measure gas warm-up and restart repeatability before evaluating relative response. Local tests verify that the LTR559 releases its I2C handle. Check light and proximity recovery on the Pi and compare clean installs before deciding whether to remove `enviroplus`.
-7. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
+7. **Phase 2.6** - Local tests cover cleanup after partial startup, continuing cleanup after one component fails, and preserving the original fatal error. On the Pi, verify normal stop, stop during a pending read, and systemd restart after a fatal exit.
 
 ## Later phases
 

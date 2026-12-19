@@ -267,6 +267,59 @@ class ApplicationTests(SensorTestCase):
         self.app.mqtt.publish_data.assert_not_called()
         self.app.display.update.assert_not_called()
 
+    def test_partial_startup_failure_closes_started_components(self):
+        """Failure to start MQTT must close the display and sensors already running."""
+        self.app.config = {"display": {"enabled": True}, "mqtt": {"enabled": True},
+                           "scd41": {"enabled": False}, "pms5003": {"enabled": False}}
+        self.app.mqtt = None
+        fatal = RuntimeError("MQTT startup failed")
+        with (patch.object(self.main, "DisplayManager") as display,
+              patch.object(self.main, "SensorManager") as manager,
+              patch.object(self.main, "MQTTManager", side_effect=fatal),
+              redirect_stdout(StringIO()), self.assertLogs(self.main.logger, level="ERROR") as logs):
+            manager.return_value.close.side_effect = OSError("sensor cleanup failed")
+            with self.assertRaises(RuntimeError) as caught:
+                self.app.initialise()
+
+        self.assertIs(caught.exception, fatal)
+        self.assertIn("Error closing sensors: sensor cleanup failed", logs.output[0])
+        manager.return_value.close.assert_called_once_with()
+        display.return_value.close.assert_called_once_with()
+
+    def test_cleanup_failure_preserves_original_fatal_error(self):
+        """A failed LCD close must leave MQTT cleanup and the fatal exit intact."""
+        self.app.sensors = Mock()
+        self.app.mqtt = Mock()
+        self.app.display.close.side_effect = OSError("LCD cleanup failed")
+        fatal = RuntimeError("sampling failed")
+        with (patch.object(self.main, "Airsensor", return_value=self.app),
+              patch.object(self.app, "initialise"),
+              patch.object(self.app, "_run_loop", side_effect=fatal),
+              self.assertLogs(self.main.logger, level="ERROR") as logs,
+              self.assertRaises(SystemExit) as caught):
+            self.main.main()
+
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIs(caught.exception.__context__, fatal)
+        self.assertIn("Fatal error: sampling failed", logs.output[-1])
+        self.app.sensors.close.assert_called_once_with()
+        self.app.mqtt.close.assert_called_once_with()
+
+    def test_cleanup_failure_on_normal_stop_still_raises(self):
+        """A cleanup failure remains fatal when there was no earlier error."""
+        self.app.sensors = Mock()
+        self.app.mqtt = Mock()
+        failure = OSError("LCD cleanup failed")
+        self.app.display.close.side_effect = failure
+        with (patch.object(self.app, "_run_loop"),
+              self.assertLogs(self.main.logger, level="ERROR"),
+              self.assertRaises(OSError) as caught):
+            self.app.run()
+
+        self.assertIs(caught.exception, failure)
+        self.app.sensors.close.assert_called_once_with()
+        self.app.mqtt.close.assert_called_once_with()
+
     def test_hold_past_deadline_then_advance_on_withdrawal(self):
         """Keep refreshing the held page without advancing or sending extra messages."""
         self.app.sensors = self.manager()

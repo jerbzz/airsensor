@@ -138,8 +138,8 @@ class Airsensor:
 
             logger.info("Initialisation complete!")
 
-        except Exception as e:
-            logger.error(f"Initialisation failed: {e}")
+        except BaseException:
+            self.stop(raise_errors=False)
             raise
 
     def run(self):
@@ -151,8 +151,10 @@ class Airsensor:
                 self._run_loop(executor)
         except KeyboardInterrupt:
             logger.info("Keyboard interrupt received")
-        finally:
-            self.stop()
+        except BaseException:
+            self.stop(raise_errors=False)
+            raise
+        self.stop()
 
     def _run_loop(self, executor: Executor):
         """Refresh the LCD independently of rotation, serial reads and reporting."""
@@ -244,21 +246,26 @@ class Airsensor:
         # TODO: Implement CSV or JSON logging if needed
         pass
 
-    def stop(self):
-        """Clean shutdown"""
+    def stop(self, *, raise_errors=True):
+        """Attempt every close, then raise the first cleanup error if requested."""
         logger.info("Shutting down...")
         self.stopping.set()
 
-        if self.sensors:
-            self.sensors.close()
+        first_error = None
+        for name, component in (("sensors", self.sensors), ("display", self.display), ("MQTT", self.mqtt)):
+            if component is None:
+                continue
+            try:
+                component.close()
+            except Exception as error:
+                logger.error("Error closing %s: %s", name, error)
+                if first_error is None:
+                    first_error = error
 
-        if self.display:
-            self.display.close()
-
-        if self.mqtt:
-            self.mqtt.close()
-
-        logger.info("Shutdown complete")
+        if first_error is None:
+            logger.info("Shutdown complete")
+        elif raise_errors:
+            raise first_error
 
 
 def main():
