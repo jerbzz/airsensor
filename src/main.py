@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from sensors import SensorManager, SensorReport
 from display import DisplayManager
-from mqtt_manager import MQTTManager
+from mqtt_manager import MQTTManager, MQTTSetupError
 from settings import ConfigError, DEFAULT_CONFIG_PATH, load_config
 from version import software_version
 
@@ -127,7 +127,10 @@ class Airsensor:
             if self.config['mqtt']['enabled']:
                 logger.info("Initialising MQTT...")
                 report_settings = {name: {"enabled": section["enabled"]} for name, section in addons.items()}
-                self.mqtt = MQTTManager(self.config["mqtt"], SensorReport(report_settings), version)
+                try:
+                    self.mqtt = MQTTManager(self.config["mqtt"], SensorReport(report_settings), version)
+                except MQTTSetupError as error:
+                    logger.warning("MQTT disabled: %s", error)
 
             logger.info("Initialisation complete!")
 

@@ -3,7 +3,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import call
+from unittest.mock import call, patch
 
 from paho.mqtt.client import MQTT_ERR_NO_CONN
 
@@ -22,17 +22,14 @@ class MQTTTests(unittest.TestCase):
         """Simulate a Paho connection response."""
         connect_client(self.client, failed)
 
-    def discovery(self):
-        """Collect retained discovery messages and reject duplicate topics."""
+    def discovery(self, topic="homeassistant/device/airsensor_01/config"):
+        """Return the single retained device payload from this connection."""
         self.connect()
-        entities = {}
-        for message in self.client.publish.call_args_list:
-            topic, body = message.args
-            if topic.endswith("/config"):
-                self.assertTrue(message.kwargs["retain"])
-                self.assertNotIn(topic, entities)
-                entities[topic] = json.loads(body)
-        return entities
+        messages = [message for message in self.client.publish.call_args_list if message.args[0].endswith("/config")]
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0].args[0], topic)
+        self.assertTrue(messages[0].kwargs["retain"])
+        return json.loads(messages[0].args[1])
 
     def test_hardware_combinations(self):
         """Only configured hardware should contribute entities."""
@@ -44,45 +41,110 @@ class MQTTTests(unittest.TestCase):
                     make_mqtt(scd, pm)
                     expected = base.copy()
                     if scd:
-                        expected.update(("co2", "temp_diagnostic", "humidity_diagnostic"))
+                        expected.update(("co2", "temperature_diagnostic", "humidity_diagnostic"))
                     if pm:
                         expected.update(("pm1", "pm25", "pm10"))
-                    entities = self.discovery()
-                    self.assertEqual(set(entities), {f"homeassistant/sensor/airsensor_{k}/config" for k in expected})
-                    for topic, entity in entities.items():
-                        self.assertEqual(entity["unique_id"], topic.split("/")[2])
+                    payload = self.discovery()
+                    self.assertEqual(payload["device"]["identifiers"], ["airsensor_01"])
+                    self.assertEqual(payload["device"]["sw_version"], "v2-dev (abc1234)")
+                    self.assertEqual(payload["origin"], {"name": "Airsensor", "sw_version": "v2-dev (abc1234)"})
+                    entities = payload["components"]
+                    self.assertEqual(set(entities), expected)
+                    for key, entity in entities.items():
+                        self.assertEqual(entity["platform"], "sensor")
+                        self.assertEqual(entity["unique_id"], f"airsensor_01-{key}")
+                        self.assertEqual(entity["state_topic"], f"{BASE_TOPIC}/{key}")
                         self.assertEqual(entity["state_class"], "measurement")
                         if entity.get("device_class") in {"temperature", "humidity", "pressure"}:
                             self.assertEqual(entity["suggested_display_precision"], 1)
                         else:
                             self.assertNotIn("suggested_display_precision", entity)
-                        self.assertEqual(entity["device"]["identifiers"], ["airsensor_01"])
-                        self.assertEqual(entity["device"]["sw_version"], "v2-dev (abc1234)")
+                        self.assertNotIn("device", entity)
 
-    def test_diagnostic_id_and_custom_topics(self):
-        """Keep the original BME280 ID even though its topic uses a longer name."""
-        device = {"identifier": "pi", "name": "Example sensor", "manufacturer": "Example"}
-        make_mqtt(device=device, discovery_prefix="ha")
-        sensor = self.discovery()["ha/sensor/airsensor_temp_diagnostic/config"]
-        self.assertEqual(sensor["state_topic"], f"{BASE_TOPIC}/temperature_diagnostic")
-        self.assertEqual(sensor["entity_category"], "diagnostic")
-        self.assertEqual(sensor["device_class"], "temperature")
-        self.assertEqual(sensor["suggested_display_precision"], 1)
-        self.assertEqual(sensor["device"], {"identifiers": ["pi"], "name": "Example sensor",
-                                            "manufacturer": "Example", "sw_version": "v2-dev (abc1234)"})
+    def test_diagnostics_and_device_metadata(self):
+        """Keep the BME280 comparisons in the device's diagnostic section."""
+        make_mqtt(device={"identifier": "pi", "name": "Example sensor", "manufacturer": "Example", "model": "Test"},
+                  discovery_prefix="ha")
+        payload = self.discovery("ha/device/pi/config")
+        self.assertEqual(payload["device"], {"identifiers": ["pi"], "name": "Example sensor",
+                                             "manufacturer": "Example", "model": "Test",
+                                             "sw_version": "v2-dev (abc1234)"})
+        components = payload["components"]
+        for key in ("temperature", "humidity"):
+            self.assertEqual(components[f"{key}_diagnostic"]["entity_category"], "diagnostic")
+            self.assertNotIn("entity_category", components[key])
+
+    def test_monitors_have_distinct_discovery_topics_and_unique_ids(self):
+        """Two monitors can share a broker when configured with separate identities and topics."""
+        unique_ids = set()
+        for name in ("kitchen", "hallway"):
+            self.client.publish.reset_mock()
+            make_mqtt(device={"identifier": name}, base_topic=f"readings/{name}")
+            payload = self.discovery(f"homeassistant/device/{name}/config")
+            components = payload["components"]
+            ids = {sensor["unique_id"] for sensor in components.values()}
+            self.assertTrue(unique_ids.isdisjoint(ids))
+            unique_ids.update(ids)
+            self.assertEqual(payload["device"]["identifiers"], [name])
+            self.assertEqual(payload["availability"], [{"topic": f"readings/{name}/availability"}])
+            self.assertEqual(components["lux"]["state_topic"], f"readings/{name}/lux")
+
+    def test_automatic_ids_use_the_full_pi_serial(self):
+        """Different boards get separate IDs even if their shorter serials match."""
+        for serial in ("01234567abcdef01", "76543210abcdef01"):
+            with self.subTest(serial=serial):
+                self.client.reset_mock()
+                with patch("src.mqtt_manager.Path.read_bytes", return_value=serial.upper().encode() + b"\0") as read:
+                    make_mqtt(device={}, base_topic="")
+                    identifier = f"airsensor_{serial}"
+                    payload = self.discovery(f"homeassistant/device/{identifier}/config")
+                    self.assertEqual(payload["device"]["identifiers"], [identifier])
+                    self.assertEqual(payload["components"]["lux"]["unique_id"], f"{identifier}-lux")
+                    self.assertEqual(payload["components"]["lux"]["state_topic"], f"{identifier}/readings/lux")
+                    self.client.will_set.assert_called_once_with(
+                        f"{identifier}/readings/availability", "offline", qos=1, retain=True)
+                    read.assert_called_once_with()
+
+    def test_automatic_id_can_use_the_standard_serial_property(self):
+        """Earlier firmware can supply the default device-tree serial instead."""
+        with patch("src.mqtt_manager.Path.read_bytes", side_effect=[FileNotFoundError(), b"abcdef01\0"]):
+            make_mqtt(device={"identifier": ""})
+        self.discovery("homeassistant/device/airsensor_abcdef01/config")
+
+    def test_explicit_id_needs_no_serial_lookup(self):
+        """A configured identity can follow the monitor to another board."""
+        with patch("src.mqtt_manager.Path.read_bytes") as read:
+            make_mqtt(device={"identifier": "hallway"})
+            self.discovery("homeassistant/device/hallway/config")
+        read.assert_not_called()
+
+    def test_missing_serial_skips_discovery_and_keeps_manual_mqtt(self):
+        """Avoid a shared discovery ID if the device tree has no usable value."""
+        with patch("src.mqtt_manager.Path.read_bytes", side_effect=[b"0000000000000000\0", b"invalid\0"]):
+            with self.assertLogs("src.mqtt_manager", level="WARNING") as logs:
+                manager = make_mqtt(device={})
+        self.assertIn("Set mqtt.device.identifier", logs.output[0])
+        self.connect()
+        self.assertFalse(any(message.args[0].endswith("/config") for message in self.client.publish.call_args_list))
+        messages = self.publish(manager, enviro=sensors.EnviroData(lux=10))
+        self.assertEqual(messages["lux"], 10)
+        self.assertEqual(messages["availability"], "online")
 
     def test_availability_depends_on_measurement_source(self):
         """Optional sensors require both device and sensor availability."""
         make_mqtt()
-        entities = self.discovery()
+        payload = self.discovery()
+        self.assertEqual(payload["availability"], [{"topic": f"{BASE_TOPIC}/availability"}])
+        entities = payload["components"]
+        self.assertNotIn("availability", entities["lux"])
         for key, source in (("temperature", "scd41/temperature"), ("humidity", "scd41/humidity"),
                             ("co2", "scd41"), ("pm25", "pms5003")):
-            sensor = entities[f"homeassistant/sensor/airsensor_{key}/config"]
+            sensor = entities[key]
             self.assertEqual(sensor["availability_mode"], "all")
             self.assertEqual([item["topic"] for item in sensor["availability"]],
                              [f"{BASE_TOPIC}/availability", f"{BASE_TOPIC}/{source}/availability"])
-        self.assertEqual(entities["homeassistant/sensor/airsensor_pm25/config"]["unit_of_measurement"], "μg/m³")
-        self.assertEqual(entities["homeassistant/sensor/airsensor_oxi/config"]["unit_of_measurement"], "Ω")
+        self.assertEqual(entities["pm25"]["unit_of_measurement"], "μg/m³")
+        self.assertEqual(entities["oxi"]["unit_of_measurement"], "Ω")
 
     def test_disabled_groups_stay_offline(self):
         """Keep previously discovered optional entities offline after disabling their source."""
@@ -100,10 +162,30 @@ class MQTTTests(unittest.TestCase):
         self.assertNotIn("pm25", report)
 
     def test_default_base_topic(self):
-        """Omitting base_topic uses the application fallback."""
-        MQTTManager({}, sensors.SensorReport({"scd41": {"enabled": False}, "pms5003": {"enabled": False}}))
-        sensor = self.discovery()["homeassistant/sensor/airsensor_lux/config"]
-        self.assertEqual(sensor["state_topic"], "airsensor/lux")
+        """An explicit device identifier can also supply the default topic."""
+        report = sensors.SensorReport({"scd41": {"enabled": False}, "pms5003": {"enabled": False}})
+        MQTTManager({"device": {"identifier": "airsensor_01"}}, report)
+        sensor = self.discovery()["components"]["lux"]
+        self.assertEqual(sensor["state_topic"], "airsensor_01/readings/lux")
+
+    def test_explicit_base_topic_is_kept_with_automatic_discovery_id(self):
+        """A configured topic takes precedence even when it is the previous default."""
+        with patch("src.mqtt_manager.Path.read_bytes", return_value=b"0123456789abcdef\0"):
+            manager = make_mqtt(device={}, base_topic="airsensor/readings")
+        payload = self.discovery("homeassistant/device/airsensor_0123456789abcdef/config")
+        self.assertEqual(payload["components"]["lux"]["state_topic"], "airsensor/readings/lux")
+        manager.publish_data({"enviro": sensors.EnviroData(lux=10)})
+        self.client.publish.assert_any_call("airsensor/readings/lux", 10)
+        self.client.publish.assert_any_call("airsensor/readings/availability", "online", retain=True)
+
+    def test_automatic_base_topic_also_works_without_discovery(self):
+        """Manual MQTT consumers can use the serial-based default topic."""
+        with patch("src.mqtt_manager.Path.read_bytes", return_value=b"0123456789abcdef\0"):
+            manager = make_mqtt(device={}, base_topic="", discovery=False)
+        self.connect()
+        self.assertEqual(manager.base_topic, "airsensor_0123456789abcdef/readings")
+        self.client.publish.assert_any_call(f"{manager.base_topic}/version", manager.version, qos=1, retain=True)
+        self.assertFalse(any(message.args[0].endswith("/config") for message in self.client.publish.call_args_list))
 
     def test_connection_setup(self):
         """Start asynchronously with backoff and a retained Last Will."""
@@ -119,7 +201,7 @@ class MQTTTests(unittest.TestCase):
         make_mqtt()
         self.connect()
         first = self.client.publish.call_args_list.copy()
-        self.assertEqual(len(first), 19)
+        self.assertEqual(len(first), 7)
         self.assertEqual(first[:5], [call(f"{BASE_TOPIC}/availability", "offline", retain=True)] + [
             call(f"{BASE_TOPIC}/{source}/availability", "offline", retain=True)
             for source in ("scd41", "scd41/temperature", "scd41/humidity", "pms5003")
@@ -189,7 +271,7 @@ class MQTTTests(unittest.TestCase):
             availability_topics=(measurement.availability,),
             prepare=lambda _data: ({measurement: 12}, {measurement.availability: True}),
         )
-        manager = MQTTManager({"base_topic": BASE_TOPIC}, report)
+        manager = MQTTManager({"base_topic": BASE_TOPIC, "discovery": False}, report)
         self.connect()
         self.publish(manager)
         self.assertEqual(self.client.publish.call_args_list, [
@@ -230,8 +312,10 @@ class MQTTTests(unittest.TestCase):
     def test_bme280_is_primary_without_scd41(self):
         """Use the onboard sensor when the CO2 breakout is absent."""
         manager = make_mqtt(scd=False)
-        sensor = self.discovery()["homeassistant/sensor/airsensor_temperature/config"]
-        self.assertEqual(sensor["availability"]["topic"], f"{BASE_TOPIC}/availability")
+        payload = self.discovery()
+        sensor = payload["components"]["temperature"]
+        self.assertNotIn("availability", sensor)
+        self.assertEqual(payload["availability"], [{"topic": f"{BASE_TOPIC}/availability"}])
         env = SimpleNamespace(temperature=20, humidity=50, pressure=1001, lux=0, oxidising=1, reducing=2, nh3=3)
         manager.publish_data({"enviro": env})
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 20)

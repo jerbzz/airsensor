@@ -23,7 +23,8 @@ def mock_client(test):
 def make_mqtt(scd=True, pm=True, version="v2-dev (abc1234)", **settings):
     """Build a real manager with the selected add-ons."""
     report = SensorReport({"scd41": {"enabled": scd}, "pms5003": {"enabled": pm}})
-    return MQTTManager({"base_topic": BASE_TOPIC, **settings}, report, version)
+    defaults = {"base_topic": BASE_TOPIC, "device": {"identifier": "airsensor_01"}}
+    return MQTTManager(defaults | settings, report, version)
 
 
 def connect_client(client, failed=False):

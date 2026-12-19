@@ -63,7 +63,7 @@ class Measurement:
     device_class: str | None = None
     icon: str | None = None
     availability: str | None = None
-    diagnostic_id: str | None = None
+    diagnostic: bool = False
     source: str = "enviro"
     field: str | None = None
     digits: int | None = 2
@@ -83,7 +83,7 @@ class SensorReport:
 
     @staticmethod
     def _measurements(scd41, pms5003):
-        """Keep the existing entity identifiers, topics and discovery order."""
+        """Define the stable measurement keys, metadata and reporting order."""
         yield Measurement("co2", "CO2", "ppm", "carbon_dioxide", "mdi:molecule-co2",
                           availability="scd41/availability", source="scd41", enabled=scd41)
 
@@ -94,9 +94,9 @@ class SensorReport:
 
         if scd41:
             yield Measurement("temperature_diagnostic", "Temperature (BME280)", "°C", "temperature",
-                              field="temperature", diagnostic_id="airsensor_temp_diagnostic", display_precision=1)
+                              field="temperature", diagnostic=True, display_precision=1)
             yield Measurement("humidity_diagnostic", "Humidity (BME280)", "%", "humidity",
-                              field="humidity", diagnostic_id="airsensor_humidity_diagnostic", display_precision=1)
+                              field="humidity", diagnostic=True, display_precision=1)
 
         yield Measurement("pressure", "Pressure", "hPa", "pressure", display_precision=1)
         for key, name in (("pm1", "PM1"), ("pm25", "PM2.5"), ("pm10", "PM10")):

@@ -114,9 +114,28 @@ mqtt:
   enabled: true
   broker: homeassistant.local  # MQTT broker address
   discovery: true  # Auto-discovery in Home Assistant
-  base_topic: airsensor/readings
-  temp_humidity_mode: scd41_primary  # See Temperature Modes section
+  device:
+    name: Air Quality Sensor
 ```
+
+Home Assistant receives one retained discovery message at
+`<discovery_prefix>/device/<identifier>/config`. With `device.identifier`
+omitted or empty, Airsensor uses the Raspberry Pi board serial. For example,
+the light sensor could have the unique ID `airsensor_0123456789abcdef-lux`.
+Set an explicit identifier to keep the same identity when replacing the Pi.
+Use ASCII letters, digits, underscores or hyphens.
+
+With `base_topic` omitted or empty, Airsensor uses `<identifier>/readings`,
+for example `airsensor_0123456789abcdef/readings`. An explicit `base_topic`
+is used as written. To keep using the previous default, set it explicitly
+to `airsensor/readings`. Use distinct topics if you configure multiple monitors.
+
+If the serial is unavailable and no identifier is set, automatic discovery
+is disabled. An explicit base topic still lets Airsensor publish MQTT readings.
+Without one, Airsensor logs a warning and the local sensors and display keep running.
+
+This discovery format gives existing installations new Home Assistant entities
+with separate history. The broker can still hold the old discovery messages.
 
 **Software version**
 
@@ -131,16 +150,11 @@ commit, for example `v2-dev (4424e91)`. Tracked local changes add `-dirty`.
 Git stamps `src/REVISION` when creating the source archive. If the revision
 cannot be determined, Airsensor reports `unknown` and continues running.
 
-**Temperature/Humidity Reporting:**
+**Temperature and humidity**
 
-You have TWO sensors measuring temp/humidity (SCD41 + BME280). Choose how to report them:
-
-- **`scd41_primary`** (Recommended) - SCD41 as main sensor, BME280 as diagnostic
-- **`scd41_only`** - Only report SCD41 (cleanest interface)
-- **`average`** - Average of both sensors
-- **`both`** - Report all four values separately
-
-See `docs/TEMPERATURE_MODES.md` for detailed comparison and recommendations.
+With the SCD41 enabled, Home Assistant shows its temperature and humidity as
+the primary readings and the onboard BME280 readings under Diagnostics.
+With the SCD41 disabled, the BME280 supplies the primary readings.
 
 **MQTT Broker Setup:**
 

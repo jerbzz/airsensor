@@ -4,6 +4,7 @@ from copy import deepcopy
 from logging import getLevelNamesMapping
 from math import isfinite
 from pathlib import Path
+from re import fullmatch
 
 import yaml
 
@@ -24,10 +25,10 @@ DEFAULTS = {
     "mqtt": {
         "enabled": False, "broker": "homeassistant.local", "port": 1883,
         "username": "", "password": "", "discovery": True,
-        "discovery_prefix": "homeassistant", "base_topic": "airsensor/readings",
+        "discovery_prefix": "homeassistant", "base_topic": "",
         "device": {
             "name": "Air Quality Sensor", "manufacturer": "Pimoroni",
-            "model": "Enviro+", "identifier": "airsensor_01",
+            "model": "Enviro+", "identifier": "",
         },
     },
     "logging": {"enabled": False},
@@ -108,8 +109,14 @@ def _validate_values(config):
     _require(_integer(mqtt["port"]) and 1 <= mqtt["port"] <= 65535,
              "mqtt.port", "a whole number from 1 to 65535")
     _require(mqtt["broker"].strip(), "mqtt.broker", "a non-empty string")
+    identifier = mqtt["device"]["identifier"]
+    if identifier and (mqtt["discovery"] or not mqtt["base_topic"]):
+        _require(fullmatch(r"[a-zA-Z0-9_-]+", identifier),
+                 "mqtt.device.identifier", "empty or a string of ASCII letters, digits, underscores or hyphens")
     for key in ("base_topic", "discovery_prefix"):
         value = mqtt[key]
+        if key == "base_topic" and not value:
+            continue
         _require(value.strip() and not any(char in value for char in ("#", "+", "\0")),
                  f"mqtt.{key}", "a non-empty topic without wildcards or null characters")
 

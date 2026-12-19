@@ -6,12 +6,35 @@ Includes auto-discovery and clean data publishing
 
 import json
 import logging
+from pathlib import Path
+from re import fullmatch
 from threading import Lock
 from typing import Any
 
 import paho.mqtt.client as mqtt
 
 logger = logging.getLogger(__name__)
+
+PI_SERIAL_PATHS = (
+    Path("/proc/device-tree/chosen/rpi-serial64"),
+    Path("/proc/device-tree/serial-number"),
+)
+
+
+def _hardware_identifier() -> str | None:
+    """Prefer the full Raspberry Pi board serial when firmware exposes it."""
+    for path in PI_SERIAL_PATHS:
+        try:
+            serial = path.read_bytes().rstrip(b"\0").lower()
+        except OSError:
+            continue
+        if fullmatch(rb"(?:[0-9a-f]{8}|[0-9a-f]{16})", serial) and int(serial, 16):
+            return f"airsensor_{serial.decode('ascii')}"
+    return None
+
+
+class MQTTSetupError(ValueError):
+    """MQTT cannot start without a per-device topic."""
 
 
 class MQTTManager:
@@ -20,10 +43,19 @@ class MQTTManager:
     def __init__(self, settings: dict[str, Any], sensor_report, version: str = "unknown"):
         self.version = version
         self.sensor_report = sensor_report
-        self.base_topic = settings.get("base_topic", "airsensor")
-        self.discovery_enabled = settings.get("discovery", True)
         self.discovery_prefix = settings.get("discovery_prefix", "homeassistant")
         self.device_info = settings.get("device", {})
+        discovery = settings.get("discovery", True)
+        base_topic = settings.get("base_topic")
+        identifier = self.device_info.get("identifier")
+        if not identifier and (discovery or not base_topic):
+            identifier = _hardware_identifier()
+        if not base_topic and not identifier:
+            raise MQTTSetupError("Pi serial unavailable. Set mqtt.base_topic or mqtt.device.identifier.")
+        self.base_topic = base_topic or f"{identifier}/readings"
+        self.device_identifier = identifier if discovery else None
+        if discovery and not self.device_identifier:
+            logger.warning("MQTT discovery disabled: Pi serial unavailable. Set mqtt.device.identifier.")
         self.availability_topic = f"{self.base_topic}/availability"
         self._publish_lock = Lock()
         # None until the connection callback finishes, then True until the first report.
@@ -55,7 +87,7 @@ class MQTTManager:
             for topic in self.sensor_report.availability_topics:
                 client.publish(f"{self.base_topic}/{topic}", "offline", retain=True)
             client.publish(f"{self.base_topic}/version", self.version, qos=1, retain=True)
-            if self.discovery_enabled:
+            if self.device_identifier:
                 self._send_discovery()
             self._first_report_pending = True
 
@@ -70,45 +102,48 @@ class MQTTManager:
             logger.warning("MQTT disconnected: %s, retrying", reason_code)
 
     def _send_discovery(self):
-        """Publish one retained configuration per enabled measurement."""
+        """Publish one retained Home Assistant configuration for the device."""
+        identifier = self.device_identifier
         device = {
-            "identifiers": [self.device_info.get("identifier", "airsensor_01")],
+            "identifiers": [identifier],
             "name": self.device_info.get("name", "Air Quality Sensor"),
             "manufacturer": self.device_info.get("manufacturer", "artyzan.net"),
+            "model": self.device_info.get("model", "Enviro+"),
             "sw_version": self.version,
         }
-
-        def availability(topic):
-            return {"topic": topic, "payload_available": "online", "payload_not_available": "offline"}
-
-        online = availability(self.availability_topic)
+        online = {"topic": self.availability_topic}
+        components = {}
         for sensor in self.sensor_report.measurements:
-            unique_id = sensor.diagnostic_id or f"airsensor_{sensor.key}"
-            payload = {
+            component = {
+                "platform": "sensor",
                 "name": sensor.name,
-                "unique_id": unique_id,
+                "unique_id": f"{identifier}-{sensor.key}",
                 "state_topic": f"{self.base_topic}/{sensor.key}",
+                "state_class": "measurement",
                 "unit_of_measurement": sensor.unit,
             }
             if sensor.device_class:
-                payload["device_class"] = sensor.device_class
-            payload["state_class"] = "measurement"
+                component["device_class"] = sensor.device_class
             if sensor.display_precision is not None:
-                payload["suggested_display_precision"] = sensor.display_precision
+                component["suggested_display_precision"] = sensor.display_precision
             if sensor.icon:
-                payload["icon"] = sensor.icon
-            if sensor.diagnostic_id:
-                payload["entity_category"] = "diagnostic"
+                component["icon"] = sensor.icon
+            if sensor.diagnostic:
+                component["entity_category"] = "diagnostic"
             if sensor.availability:
-                payload["availability"] = [online, availability(f"{self.base_topic}/{sensor.availability}")]
-                payload["availability_mode"] = "all"
-            else:
-                payload["availability"] = online
-            payload["device"] = device
+                component["availability"] = [online, {"topic": f"{self.base_topic}/{sensor.availability}"}]
+                component["availability_mode"] = "all"
+            components[sensor.key] = component
 
-            topic = f"{self.discovery_prefix}/sensor/{unique_id}/config"
-            self.client.publish(topic, json.dumps(payload), retain=True)
-            logger.debug("Sent discovery: %s", sensor.name)
+        payload = {
+            "device": device,
+            "origin": {"name": "Airsensor", "sw_version": self.version},
+            "availability": [online],
+            "components": components,
+        }
+        topic = f"{self.discovery_prefix}/device/{identifier}/config"
+        self.client.publish(topic, json.dumps(payload), retain=True)
+        logger.debug("Sent device discovery to %s", topic)
 
     def _publish_current(self, topic, payload, **options):
         """Queue a message for this connection only and stop the batch on failure."""

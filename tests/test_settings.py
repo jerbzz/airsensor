@@ -28,7 +28,7 @@ class SettingsTests(TestCase):
         config = self.load("# Use v2 defaults\n")
 
         self.assertEqual(config, load_config(template))
-        self.assertEqual(config["mqtt"]["base_topic"], "airsensor/readings")
+        self.assertEqual(config["mqtt"]["base_topic"], "")
         for section in ("mqtt", "scd41", "pms5003", "logging"):
             self.assertIs(config[section]["enabled"], False)
         self.assertIs(config["display"]["enabled"], True)
@@ -66,7 +66,7 @@ mqtt:
         self.assertEqual(config["scd41"], {"enabled": True, "temperature_offset": 0, "altitude": 0})
         self.assertEqual(config["mqtt"]["base_topic"], "node/readings")
         self.assertEqual(config["mqtt"]["device"]["name"], "Hallway")
-        self.assertEqual(config["mqtt"]["device"]["identifier"], "airsensor_01")
+        self.assertEqual(config["mqtt"]["device"]["identifier"], "")
 
     def test_loaded_defaults_are_independent(self):
         """Editing one result should never alter the defaults for a later load."""
@@ -89,6 +89,7 @@ mqtt:
             ("mqtt: {port: true}", "mqtt.port"),
             ("mqtt: {port: 65536}", "mqtt.port"),
             ("mqtt: {base_topic: 'node/#'}", "mqtt.base_topic"),
+            ("mqtt: {base_topic: '  '}", "mqtt.base_topic"),
             ("general: {log_level: nonsense}", "general.log_level"),
             ("general: {update_interval: .inf}", "general.update_interval"),
             ("display: {cycle_time: 0}", "display.cycle_time"),
@@ -112,6 +113,17 @@ mqtt:
         for altitude in (0, 3000):
             with self.subTest(altitude=altitude):
                 self.assertEqual(self.load(f"scd41: {{altitude: {altitude}}}")["scd41"]["altitude"], altitude)
+
+    def test_mqtt_discovery_identifier_must_be_a_valid_topic_segment(self):
+        """Home Assistant restricts the device discovery object's topic segment."""
+        for identifier in ("two words", "hall/sensor", "hall+", "café"):
+            with self.subTest(identifier=identifier), self.assertRaisesRegex(ConfigError, "mqtt.device.identifier"):
+                self.load(f"mqtt: {{device: {{identifier: '{identifier}'}}}}")
+        self.load("mqtt: {device: {identifier: 'Hall-2_sensor'}}")
+        self.load("mqtt: {device: {identifier: ''}}")
+        self.load("mqtt: {discovery: false, base_topic: manual/readings, device: {identifier: 'unused identifier'}}")
+        with self.assertRaisesRegex(ConfigError, "mqtt.device.identifier"):
+            self.load("mqtt: {discovery: false, device: {identifier: 'invalid/identifier'}}")
 
     def test_scd41_altitude_rejects_values_outside_its_range(self):
         """Reject elevations the SCD41 cannot use for altitude compensation."""

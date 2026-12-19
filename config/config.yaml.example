@@ -41,12 +41,12 @@ mqtt:
   password: ""
   discovery: true
   discovery_prefix: homeassistant
-  base_topic: airsensor/readings
+  base_topic: ""  # Empty uses <device identifier>/readings.
   device:
     name: Air Quality Sensor
     manufacturer: Pimoroni
-    model: Enviro+  # accepted setting, currently unused by discovery
-    identifier: airsensor_01
+    model: Enviro+  # Shown in Home Assistant device information.
+    identifier: ""  # Empty uses the Raspberry Pi board serial.
 
 logging:
   enabled: false  # Optional data-file logging is reserved. Journal logging uses general.log_level.

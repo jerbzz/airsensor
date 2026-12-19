@@ -79,6 +79,25 @@ class ApplicationTests(SensorTestCase):
         })
         mqtt.assert_not_called()
 
+    def test_missing_mqtt_identity_leaves_local_components_running(self):
+        """A missing board serial must not stop sensing or the display."""
+        self.app.config = {**DEFAULTS, "mqtt": {**DEFAULTS["mqtt"], "enabled": True}}
+        self.app.mqtt = None
+        self.client.reset_mock()
+        with (patch.object(mqtt_manager, "_hardware_identifier", return_value=None),
+              patch.object(self.main, "SensorManager") as sensors_manager,
+              patch.object(self.main, "DisplayManager") as display,
+              self.assertLogs(self.main.logger, level="WARNING") as logs,
+              redirect_stdout(StringIO())):
+            self.app.initialise()
+        self.assertIn("Set mqtt.base_topic or mqtt.device.identifier", logs.output[0])
+        self.assertIsNone(self.app.mqtt)
+        self.assertIs(self.app.sensors, sensors_manager.return_value)
+        self.assertIs(self.app.display, display.return_value)
+        self.client.connect_async.assert_not_called()
+        sensors_manager.return_value.close.assert_not_called()
+        display.return_value.close.assert_not_called()
+
     def run_at(self, times):
         """Step the real loop through selected times, allowing a read to stay pending."""
         self.app.stopping.clear()
