@@ -133,9 +133,11 @@ safety categories from these cross-sensitive channels.
 
 - **3** - Review package layout, shared readings and configuration handling across the application. Pass each component only the settings it needs. Test defaults, missing or invalid settings and compatibility with existing configurations.
 - **4** - Evaluate MQTT device discovery, per-device identifiers and diagnostics. Check availability after reconnect and verify that migration preserves Home Assistant entities and history.
+- **4.5** - improve the appearance of the display screen images.
 - **5** - Test fresh installs, repeat runs and upgrades on the Pi Zero 2 W. Check hardware detection, prompts, UART setup, pip cache permissions and preservation of settings and previous installs.
   - Test a completely clean installation on the latest Raspberry Pi OS, starting from a freshly imaged SD card. Verify that the installer configures GPIO, SPI and UART correctly, installs all dependencies and starts Airsensor successfully after a cold boot, without manual workarounds.
   - Configure `dtoverlay=spi0-2cs,no_miso` to free GPIO9 for the Enviro+ LCD. This resolved the cold-boot failure on kernel `6.18.65+rpt-rpi-v8` after upgrading from 6.12.47. Preserve existing boot settings, avoid duplicate overlays and verify after reboot.
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
+- **6.5** - clean up documentation - "less is more"
 - **7** - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.
