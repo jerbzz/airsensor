@@ -130,7 +130,7 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(self.client.publish.call_args_list, first)
 
     def test_reconnect_publishes_fresh_measurements_before_device_is_online(self):
-        """Invalidate missing readings and hold cached PM and unsettled SCD41 fields offline."""
+        """Invalidate missing readings and hold waiting PM and unsettled SCD41 fields offline."""
         manager = start_reporting(make_mqtt(), self.client, sensors.EnviroData(oxidising=1100, reducing=2000))
         self.client.on_disconnect(self.client, None, None, SimpleNamespace(is_failure=False), None)
         manager.publish_data({"enviro": sensors.EnviroData(oxidising=1200)})
@@ -141,12 +141,11 @@ class MQTTTests(unittest.TestCase):
         self.assertNotIn(online, self.client.publish.call_args_list)
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/pms5003/availability", "offline", retain=True)
 
-        self.publish(manager, pms5003=sensors.PMS5003Data(pm25=7, cached=True))
+        self.publish(manager)
         self.assertNotIn(online, self.client.publish.call_args_list)
 
         report = self.publish(manager, enviro=sensors.EnviroData(oxidising=1300),
-                              scd41=sensors.SCD41Data(701, None, None, 987),
-                              pms5003=sensors.PMS5003Data(pm25=7, cached=True))
+                              scd41=sensors.SCD41Data(701, None, None, 987))
         self.assertEqual(report["oxi"], 1300)
         self.assertEqual(report["red"], "None")
         self.assertEqual(report["co2"], 701)
@@ -358,10 +357,10 @@ class MQTTTests(unittest.TestCase):
                 self.assertEqual(messages.get(valid), expected)
 
     def test_warmup_and_invalid_samples_have_different_availability(self):
-        """An empty PM sample is expected during warm-up. Invalid samples are unusable."""
+        """Waiting leaves PM availability alone, while an unusable sample marks it offline."""
         manager = make_mqtt()
         self.connect()
-        warming = self.publish(manager, pms5003=sensors.PMS5003Data())
+        warming = self.publish(manager)
         self.assertNotIn("pms5003/availability", warming)
         invalid = self.publish(manager, pms5003=sensors.PMS5003Data(pm25=float("inf")),
                                scd41=SimpleNamespace(co2=None, temperature=float("nan"), humidity=None))

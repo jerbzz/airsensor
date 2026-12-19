@@ -51,7 +51,6 @@ class PMS5003Data:
     pm25: float | None = None  # μg/m³
     pm10: float | None = None  # μg/m³
     pm_timestamp: float | None = None  # When PM data was last updated
-    cached: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,12 +114,6 @@ class SensorReport:
             topic: False for topic in self.availability_topics
             if topic not in self._enabled_groups or self._enabled_groups[topic] in data
         }
-
-        pm = data.get("pms5003")
-        if pm is not None and (pm.cached or (pm.pm1 is None and pm.pm25 is None and pm.pm10 is None)):
-            for topic, source in self._enabled_groups.items():
-                if source == "pms5003":
-                    availability.pop(topic, None)
 
         values = {}
         for measurement in self.measurements:
@@ -268,7 +261,7 @@ class SCD41Sensor:
 
 
 class PMS5003Sensor:
-    """Read one new frame per cycle and keep the last sample for the LCD."""
+    """Read one new frame per cycle when the sensor is ready."""
 
     def __init__(self, config: dict[str, Any]):
         from pms5003 import PMS5003
@@ -276,7 +269,6 @@ class PMS5003Sensor:
         self.sleep_enabled = config.get("pm_sleep_enabled", True)
         self.warmup_seconds = config.get("pm_warmup_time", 30)
         self.sleep_seconds = config.get("pm_sleep_duration", 180)
-        self.cached = PMS5003Data(cached=True)
         self.driver = PMS5003(device=config.get("serialport", "/dev/ttyS0"))
         # pms5003 1.0.1 owns both pins and the UART but has no public sleep or flush methods.
         self.port = self.driver._serial
@@ -284,18 +276,18 @@ class PMS5003Sensor:
         self.wake_at = None
         self.ready_at = time.monotonic() + self.warmup_seconds
 
-    def read(self) -> PMS5003Data:
+    def read(self) -> PMS5003Data | None:
         """Wait for sleep and warm-up deadlines without pausing the application."""
         now = time.monotonic()
         if self.wake_at is not None:
             if now < self.wake_at:
-                return self.cached
+                return None
             self.driver.set_pin(self.enable_pin, True)
             self.wake_at = None
             self.ready_at = now + self.warmup_seconds
 
         if now < self.ready_at:
-            return self.cached
+            return None
 
         # Discard earlier cycles and warm-up frames before the driver validates the next frame.
         self.port.reset_input_buffer()
@@ -309,7 +301,6 @@ class PMS5003Sensor:
         if self.sleep_enabled:
             self.driver.set_pin(self.enable_pin, False)
             self.wake_at = time.monotonic() + self.sleep_seconds
-            self.cached = replace(sample, cached=True)
         return sample
 
     def close(self):
@@ -493,8 +484,13 @@ class SensorManager:
         }
 
     def read_particles(self) -> dict[str, PMS5003Data | None]:
-        """A completed read with a missing sensor is distinct from a pending read."""
-        return {"pms5003": self.pms5003.read() if self.pms5003 else None}
+        """Omit the update while waiting. An explicit None reports a sensor outage."""
+        if self.pms5003 is None:
+            return {"pms5003": None}
+        sample = self.pms5003.read()
+        if sample is None and self.pms5003.sensor is not None:
+            return {}
+        return {"pms5003": sample}
 
     def read_all(self) -> dict[str, Any]:
         """Collect both groups synchronously."""

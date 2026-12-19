@@ -201,16 +201,17 @@ class ApplicationTests(SensorTestCase):
         """Publish a fresh zero once per wake, even if the value never changes."""
         self.app.sensors = sensors.SensorManager({})
         self.pm.return_value.read.return_value.pm_ug_per_m3.side_effect = lambda size: 0
-        for second in (30, 40, 210, 240):
-            self.clock.monotonic.return_value = second
-            self.clock.time.return_value = 1000 + second
-            data, published = self.cycle()
-            self.assertEqual(data["pms5003"].pm25, 0)
-            if second in (30, 240):
-                self.assertEqual(published["pm25"], 0)
-            else:
-                self.assertNotIn("pm25", published)
-                self.assertNotIn("pms5003/availability", published_messages(self.client))
+        self.clock.monotonic.side_effect = lambda: self.now
+        self.clock.time.side_effect = lambda: 1000 + self.now
+        self.run_at(range(291))
+        pm_frames = [entry.args[0]["pms5003"] for entry in self.app.display.update.call_args_list
+                     if "pms5003" in entry.args[0]]
+        self.assertEqual({sample.pm_timestamp for sample in pm_frames}, {1040, 1260})
+        self.assertGreater(sum(sample.pm_timestamp == 1040 for sample in pm_frames), 100)
+        self.assertEqual([entry.args[1] for entry in self.client.publish.call_args_list
+                          if entry.args[0].endswith("/pm25")], [0, 0])
+        self.assertEqual([entry.args[1] for entry in self.client.publish.call_args_list
+                          if entry.args[0].endswith("/pms5003/availability")], ["online", "online"])
 
     def test_first_pm_sample_survives_startup_and_is_not_repeated(self):
         """Preserve a fresh sample taken before the first reporting deadline."""
@@ -224,16 +225,11 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors = self.manager()
         self.app.mqtt = Mock()
         fresh = sensors.PMS5003Data(pm25=0, pm_timestamp=20)
-        cached = sensors.PMS5003Data(pm25=0, pm_timestamp=20, cached=True)
-        self.app.sensors.read_particles = Mock(side_effect=[
-            {"pms5003": sensors.PMS5003Data(cached=True)},
-            {"pms5003": fresh},
-            {"pms5003": cached},
-        ])
+        self.app.sensors.read_particles = Mock(side_effect=[{}, {"pms5003": fresh}, {}])
         self.run_at(range(51))
-        reports = [c.args[0]["pms5003"] for c in self.app.mqtt.publish_data.call_args_list]
-        self.assertEqual([pm.cached for pm in reports], [True, False, True])
-        self.assertEqual(reports[1].pm25, 0)
+        reports = [c.args[0].get("pms5003") for c in self.app.mqtt.publish_data.call_args_list]
+        self.assertEqual(reports, [None, fresh, None])
+        self.assertEqual(self.app.display.update.call_args.args[0]["pms5003"], fresh)
         self.assertEqual(self.app.sensors.read_particles.call_count, 3)
 
     def test_slow_pm_does_not_delay_light_rotation_or_reporting(self):

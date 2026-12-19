@@ -266,8 +266,7 @@ class DisplayManager:
         # Show data age if available
         if _valid(pms.pm_timestamp):
             age_seconds = max(0, time.time() - pms.pm_timestamp)
-            # Rotation can redraw an earlier sample before the next sensor poll.
-            if not pms.cached and age_seconds < 1:
+            if age_seconds < 3:
                 age_text = "Live"
                 age_color = (0, 255, 0)
             elif age_seconds < 180:

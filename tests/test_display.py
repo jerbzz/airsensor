@@ -27,11 +27,9 @@ class DisplayTests(unittest.TestCase):
         del self.display._render_pm  # Use the real renderer for this test.
         self.display.clear = Mock()
         self.display.fonts["large"] = Mock()
-        sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, pm_timestamp=1000, cached=True)
-        for cached, age, expected in ((True, 10, "10s"), (False, 10, "10s"),
-                                      (False, 0, "Live"), (True, 181, "3:01")):
-            sample.cached = cached
-            with self.subTest(cached=cached, age=age), patch("time.time", return_value=1000 + age):
+        sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, pm_timestamp=1000)
+        for age, expected in ((0, "Live"), (2.9, "Live"), (3, "3s"), (10, "10s"), (181, "3:01")):
+            with self.subTest(age=age), patch("time.time", return_value=1000 + age):
                 self.display.draw.text.reset_mock()
                 self.display._render_pm({"pms5003": sample})
                 labels = [call.args[1] for call in self.display.draw.text.call_args_list]

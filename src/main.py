@@ -163,6 +163,8 @@ class Airsensor:
             inputs = SamplingSchedule(self.sensors.read_inputs, self.INPUT_INTERVAL)
 
         latest = {}
+        last_particles = {}
+        pending_particles = {}
         next_screen = None
         next_refresh = time.monotonic()
         next_report = time.monotonic() + 10  # Let the sensors settle before the first publication.
@@ -175,8 +177,8 @@ class Airsensor:
                 latest.update(sample)
                 if self.display and next_screen is None:
                     next_screen = now + self.display_cycle_time
-            if pm is not None:
-                latest.update(pm)
+            if pm:
+                last_particles = pending_particles = pm
 
             if next_screen is not None:
                 withdrawn = controls is not None and self.display.hand_withdrawn(controls.proximity)
@@ -185,18 +187,16 @@ class Airsensor:
                     next_screen = now + self.display_cycle_time
                     next_refresh = now
                 if now >= next_refresh:
-                    frame = latest.copy()
+                    frame = latest | last_particles
                     if controls is not None:
                         frame["enviro"] = replace(frame["enviro"], lux=controls.lux)
                     self.display.update(frame)
                     next_refresh = next_deadline(next_refresh, self.REFRESH_INTERVAL, now)
 
             if now >= next_report and "enviro" in latest:
-                self._publish(latest.copy())
+                self._publish(latest | pending_particles)
                 next_report = now + self.update_interval
-                pm_sample = latest.get("pms5003")
-                if pm_sample and not pm_sample.cached:
-                    latest["pms5003"] = replace(pm_sample, cached=True)
+                pending_particles = {}
 
             self.stopping.wait(self.INPUT_INTERVAL)
 
@@ -226,7 +226,7 @@ class Airsensor:
                         value(scd.co2, "ppm"), value(scd.temperature, "°C", 2), value(scd.humidity, "%", 2))
 
         pm = data.get("pms5003")
-        if pm and not pm.cached:
+        if pm:
             logger.info("PMS5003: PM1 = %s, PM2.5 = %s, PM10 = %s",
                         value(pm.pm1, "µg/m³"), value(pm.pm25, "µg/m³"), value(pm.pm10, "µg/m³"))
 

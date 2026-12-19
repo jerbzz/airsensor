@@ -255,19 +255,19 @@ class PMS5003Tests(SensorTestCase):
         driver._serial.reset_input_buffer.side_effect = queue.clear
         driver.read.side_effect = lambda: queue.pop() if queue else driver.read.return_value
         sensor = sensors.PMS5003Sensor({"pm_sleep_enabled": False})
-        self.assertIsNone(sensor.read().pm25)
+        self.assertIsNone(sensor.read())
         for second in (30, 40):
             queue.extend([stale] * 39)
             self.clock.monotonic.return_value = second
             self.assertEqual(sensor.read().pm25, 7)
         driver.set_pin.assert_not_called()
 
-    def test_sleep_and_warm_up_preserve_previous_sample(self):
-        """A clock correction must not shorten sleep or warm-up."""
+    def test_sleep_and_warm_up_return_no_new_sample(self):
+        """Only report new frames. A wall clock correction leaves the schedule unchanged."""
         sensor = sensors.PMS5003Sensor({})
         driver = self.pm.return_value
         self.clock.monotonic.return_value = 29
-        self.assertIsNone(sensor.read().pm25)
+        self.assertIsNone(sensor.read())
         driver.read.assert_not_called()
         self.clock.monotonic.return_value = 30
         first = sensor.read()
@@ -275,11 +275,7 @@ class PMS5003Tests(SensorTestCase):
         self.clock.time.return_value = 9000
         for second in (209, 210, 239):
             self.clock.monotonic.return_value = second
-            cached = sensor.read()
-            self.assertEqual(cached.pm_timestamp, first.pm_timestamp)
-            self.assertEqual(cached.pm25, 7)
-            self.assertTrue(cached.cached)
-        self.assertFalse(first.cached)
+            self.assertIsNone(sensor.read())
         driver.read.assert_called_once()
         self.clock.monotonic.return_value = 240
         self.assertEqual(sensor.read().pm_timestamp, 9000)
@@ -295,6 +291,6 @@ class PMS5003Tests(SensorTestCase):
         self.assertIsNone(manager.read_all()["pms5003"])
         driver._serial.close.assert_called_once()
         self.clock.monotonic.return_value = 90
-        self.assertIsNone(manager.read_all()["pms5003"].pm25)
+        self.assertNotIn("pms5003", manager.read_all())
         self.clock.monotonic.return_value = 120
         self.assertEqual(manager.read_all()["pms5003"].pm25, 7)
