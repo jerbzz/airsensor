@@ -6,7 +6,6 @@ from contextlib import ExitStack, redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
-from threading import Event
 from unittest.mock import Mock, patch
 
 from src import mqtt_manager
@@ -38,15 +37,27 @@ class ApplicationTests(SensorTestCase):
 
         self.main = main
         self.client = mock_client(self)
-        self.app = main.Airsensor.__new__(main.Airsensor)
-        self.app.config = self.config
+        self.app = main.Airsensor(self.config)
         self.now = 0
-        self.app.update_interval = 20
-        self.app.display_cycle_time = 10
-        self.app.stopping = Event()
         self.app.display = Mock(hand_near=False)
         self.app.mqtt = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
+
+    def test_entry_point_registers_shutdown_handlers(self):
+        """Both service stop and Ctrl+C request a graceful stop."""
+        with (patch.object(self.main, "load_config", return_value=self.config),
+              patch.object(self.main, "setup_logging") as logging_setup,
+              patch.object(self.main.signal, "signal") as register,
+              patch.object(self.main, "Airsensor", return_value=self.app),
+              patch.object(self.app, "initialise"),
+              patch.object(self.app, "run")):
+            self.main.main()
+        logging_setup.assert_called_once_with(self.config["general"]["log_level"])
+        handlers = dict(call.args for call in register.call_args_list)
+        for signum in (self.main.signal.SIGINT, self.main.signal.SIGTERM):
+            self.app.stopping.clear()
+            handlers[signum](signum, None)
+            self.assertTrue(self.app.stopping.is_set())
 
     def test_startup_announces_version_at_warning_level(self):
         """The service journal should get one version line even with INFO disabled."""
@@ -61,22 +72,53 @@ class ApplicationTests(SensorTestCase):
     def test_fresh_install_config_reaches_components(self):
         """Start with the real v2 template and pass only the sensor settings it needs."""
         template = Path(__file__).resolve().parents[1] / "config" / "config.yaml.default"
-        with (patch.object(self.main.Airsensor, "_setup_logging"),
-              patch.object(self.main.signal, "signal"),
-              patch.object(self.main, "software_version", return_value="v2.0.0"),
+        with (patch.object(self.main, "software_version", return_value="v2.0.0"),
               patch.object(self.main, "DisplayManager") as display,
               patch.object(self.main, "SensorManager") as manager,
               patch.object(self.main, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
-            app = self.main.Airsensor(str(template))
+            app = self.main.Airsensor(self.main.load_config(template))
             app.initialise()
 
         self.assertEqual(app.update_interval, 20)
         display.assert_called_once_with(app.config["display"])
-        manager.assert_called_once_with({
-            "scd41": app.config["scd41"], "pms5003": app.config["pms5003"], "bme280": app.config["bme280"],
-            "display": {"enabled": True, "screens": app.config["display"]["screens"]},
-        })
+        manager.assert_called_once_with(
+            bme280=app.config["bme280"], scd41=app.config["scd41"], pms5003=app.config["pms5003"], fast_inputs=True,
+        )
         mqtt.assert_not_called()
+
+    def test_no_fast_polling_without_screen_rotation(self):
+        """Headless and single-screen installations still sample light with the board."""
+        for enabled, screens in ((False, ["co2", "baro"]), (True, ["baro"]), (True, [])):
+            with (self.subTest(enabled=enabled, screens=screens),
+                  patch.object(self.main, "DisplayManager") as display,
+                  patch.object(self.main, "software_version", return_value="test"),
+                  redirect_stdout(StringIO())):
+                self.config["display"].update(enabled=enabled, screens=screens)
+                app = self.main.Airsensor(self.config)
+                app.initialise()
+                self.assertEqual(display.called, enabled)
+                self.assertIsNone(app.sensors.inputs)
+                self.assertEqual(app.sensors.read_environment()["enviro"].lux, 18)
+                app.stop()
+
+    def test_headless_mqtt_startup(self):
+        """Report only the selected add-on when the LCD is off."""
+        self.config["display"]["enabled"] = False
+        self.config["mqtt"]["enabled"] = True
+        self.config["scd41"]["enabled"] = True
+        app = self.main.Airsensor(self.config)
+        with (patch.object(self.main, "software_version", return_value="test"),
+              patch.object(self.main, "DisplayManager") as display,
+              patch.object(self.main, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
+            app.initialise()
+        display.assert_not_called()
+        self.scd.assert_called_once()
+        self.pm.assert_not_called()
+        report = mqtt.call_args.args[1]
+        keys = {field.key for field in report.measurements}
+        self.assertIn("co2", keys)
+        self.assertNotIn("pm25", keys)
+        app.stop()
 
     def test_missing_mqtt_identity_leaves_local_components_running(self):
         """A missing board serial must not stop sensing or the display."""
@@ -240,7 +282,7 @@ class ApplicationTests(SensorTestCase):
     def test_sleeping_particles_stay_on_display_only(self):
         """Publish a fresh zero once per wake, even if the value never changes."""
         self.config["pms5003"]["enabled"] = True
-        self.app.sensors = sensors.SensorManager(self.config)
+        self.app.sensors = self.configured_manager(fast_inputs=True)
         self.pm.return_value.read.return_value.pm_ug_per_m3.side_effect = lambda size: 0
         self.clock.monotonic.side_effect = lambda: self.now
         self.clock.time.side_effect = lambda: 1000 + self.now
@@ -257,7 +299,7 @@ class ApplicationTests(SensorTestCase):
     def test_first_pm_sample_survives_startup_and_is_not_repeated(self):
         """Preserve a fresh sample taken before the first reporting deadline."""
         self.config["pms5003"].update(enabled=True, pm_warmup_time=0)
-        self.app.sensors = sensors.SensorManager(self.config)
+        self.app.sensors = self.configured_manager(fast_inputs=True)
         self.run_at(range(31))
         self.assertEqual(sum(c.args[0].endswith("/pm25") for c in self.client.publish.call_args_list), 1)
         self.pm.return_value.read.assert_called_once()
@@ -333,7 +375,10 @@ class ApplicationTests(SensorTestCase):
         self.app.mqtt = Mock()
         self.app.display.close.side_effect = OSError("LCD cleanup failed")
         fatal = RuntimeError("sampling failed")
-        with (patch.object(self.main, "Airsensor", return_value=self.app),
+        with (patch.object(self.main, "load_config", return_value=self.config),
+              patch.object(self.main, "setup_logging"),
+              patch.object(self.main.signal, "signal"),
+              patch.object(self.main, "Airsensor", return_value=self.app),
               patch.object(self.app, "initialise"),
               patch.object(self.app, "_run_loop", side_effect=fatal),
               self.assertLogs(self.main.logger, level="ERROR") as logs,

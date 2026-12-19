@@ -54,10 +54,18 @@ class SensorTestCase(unittest.TestCase):
         resistance = self.resistances[channel]
         return 3.3 * resistance / (56000 + resistance)
 
+    def configured_manager(self, *, fast_inputs=False):
+        """Use this test's sensor settings, including the normal PM timings."""
+        return sensors.SensorManager(
+            bme280=self.config["bme280"], scd41=self.config["scd41"],
+            pms5003=self.config["pms5003"], fast_inputs=fast_inputs,
+        )
+
     def manager(self, *, scd=False, pm=False):
-        """Use normal configuration switches, without PM sleep between test reads."""
-        config = deepcopy(self.config)
-        config["display"]["enabled"] = False  # Collect light with the board in synchronous tests.
-        config["scd41"]["enabled"] = scd
-        config["pms5003"].update(enabled=pm, pm_sleep_enabled=False, pm_warmup_time=0)
-        return sensors.SensorManager(config)
+        """Read synchronously without PM sleep or warm-up between test reads."""
+        return sensors.SensorManager(
+            bme280=self.config["bme280"],
+            scd41=self.config["scd41"] | {"enabled": scd},
+            pms5003=self.config["pms5003"] | {"enabled": pm, "pm_sleep_enabled": False, "pm_warmup_time": 0},
+            fast_inputs=False,
+        )

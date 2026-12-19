@@ -19,7 +19,7 @@ from display import DisplayManager
 from mqtt_manager import MQTTManager, MQTTSetupError
 from reporting import SensorReport
 from sensors import SensorManager
-from settings import ConfigError, DEFAULT_CONFIG_PATH, load_config
+from settings import ConfigError, load_config
 from version import software_version
 
 logger = logging.getLogger(__name__)
@@ -53,13 +53,13 @@ class SamplingSchedule:
 
 
 class Airsensor:
-    """Main application class"""
+    """Coordinate sensing and outputs using validated settings."""
 
     INPUT_INTERVAL = 0.1
     REFRESH_INTERVAL = 1.0
 
-    def __init__(self, config_path: str = DEFAULT_CONFIG_PATH):
-        self.config = load_config(config_path)
+    def __init__(self, config: dict):
+        self.config = config
         self.stopping = Event()
 
         # Components
@@ -68,32 +68,12 @@ class Airsensor:
         self.mqtt: MQTTManager | None = None
 
         # Timing
-        self.update_interval = self.config['general']['update_interval']
-        self.display_cycle_time = self.config['display']['cycle_time']
+        self.update_interval = config["general"]["update_interval"]
+        self.display_cycle_time = config["display"]["cycle_time"]
 
-        self._setup_logging()
-
-        signal.signal(signal.SIGINT, self._signal_handler)
-        signal.signal(signal.SIGTERM, self._signal_handler)
-
-    def _setup_logging(self):
-        """Setup logging configuration"""
-        log_level = getattr(logging, self.config['general']['log_level'])
-
-        Path("logs").mkdir(exist_ok=True)
-
-        logging.basicConfig(
-            level=log_level,
-            format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-            handlers=[
-                logging.FileHandler('logs/co2_monitor.log'),
-                logging.StreamHandler(sys.stdout)
-            ]
-        )
-
-    def _signal_handler(self, signum, frame):
+    def handle_signal(self, signum, _frame):
         """Handle shutdown signals"""
-        logger.info(f"Received signal {signum}, shutting down...")
+        logger.info("Received signal %s, shutting down...", signum)
         self.stopping.set()
 
     def initialise(self):
@@ -108,18 +88,21 @@ class Airsensor:
                 self.display = DisplayManager(display_settings)
 
             logger.info("Initialising sensors...")
-            addons = {name: self.config[name] for name in ("scd41", "pms5003")}
-            self.sensors = SensorManager({
-                **addons,
-                "bme280": self.config["bme280"],
-                "display": {key: display_settings[key] for key in ("enabled", "screens")},
-            })
+            scd41 = self.config["scd41"]
+            pms5003 = self.config["pms5003"]
+            self.sensors = SensorManager(
+                bme280=self.config["bme280"],
+                scd41=scd41,
+                pms5003=pms5003,
+                fast_inputs=display_settings["enabled"] and len(display_settings["screens"]) > 1,
+            )
 
-            if self.config['mqtt']['enabled']:
+            mqtt = self.config["mqtt"]
+            if mqtt["enabled"]:
                 logger.info("Initialising MQTT...")
-                report_settings = {name: {"enabled": section["enabled"]} for name, section in addons.items()}
+                report = SensorReport(scd41_enabled=scd41["enabled"], pms5003_enabled=pms5003["enabled"])
                 try:
-                    self.mqtt = MQTTManager(self.config["mqtt"], SensorReport(report_settings), version)
+                    self.mqtt = MQTTManager(mqtt, report, version)
                 except MQTTSetupError as error:
                     logger.warning("MQTT disabled: %s", error)
 
@@ -245,13 +228,32 @@ class Airsensor:
             raise first_error
 
 
+def setup_logging(level: str):
+    """Send diagnostics to the local log file and stdout."""
+    Path("logs").mkdir(exist_ok=True)
+
+    logging.basicConfig(
+        level=level,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler('logs/co2_monitor.log'),
+            logging.StreamHandler(sys.stdout)
+        ]
+    )
+
+
 def main():
     """Entry point"""
 
     try:
-        app = Airsensor()
+        config = load_config()
     except ConfigError as error:
         sys.exit(str(error))
+
+    setup_logging(config["general"]["log_level"])
+    app = Airsensor(config)
+    signal.signal(signal.SIGINT, app.handle_signal)
+    signal.signal(signal.SIGTERM, app.handle_signal)
 
     try:
         app.initialise()

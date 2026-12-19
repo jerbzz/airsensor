@@ -360,26 +360,23 @@ class EnviroSensor:
 class SensorManager:
     """Manages all sensors"""
 
-    def __init__(self, config: dict[str, Any]):
-        scd = config["scd41"]
-        pm = config["pms5003"]
-        bme_offset = config["bme280"]["temperature_offset"]
+    def __init__(self, *, bme280: dict, scd41: dict, pms5003: dict, fast_inputs: bool):
+        bme_offset = bme280["temperature_offset"]
         self.scd41 = None
         self.pms5003 = None
-        if scd["enabled"]:
-            self.scd41 = ManagedSensor("SCD41", partial(SCD41Sensor, scd))
-        if pm["enabled"]:
-            self.pms5003 = ManagedSensor("PMS5003", partial(PMS5003Sensor, pm))
+        if scd41["enabled"]:
+            self.scd41 = ManagedSensor("SCD41", partial(SCD41Sensor, scd41))
+        if pms5003["enabled"]:
+            self.pms5003 = ManagedSensor("PMS5003", partial(PMS5003Sensor, pms5003))
 
         board = [
             ManagedSensor("BME280", partial(BME280Sensor, bme_offset)),
             ManagedSensor("MICS6814", MICS6814Sensor),
         ]
         light = ManagedSensor("LTR559", LTR559Sensor)
-        display = config["display"]
         self.inputs = None
         self.latest_inputs = None
-        if display["enabled"] and len(display["screens"]) > 1:
+        if fast_inputs:
             self.inputs = EnviroSensor(light)
         else:
             board.append(light)

@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -26,8 +25,8 @@ class Measurement:
 class SensorReport:
     """Select and prepare the configured sensor measurements for reporting."""
 
-    def __init__(self, config: dict[str, Any]):
-        definitions = tuple(self._measurements(config["scd41"]["enabled"], config["pms5003"]["enabled"]))
+    def __init__(self, *, scd41_enabled: bool, pms5003_enabled: bool):
+        definitions = tuple(self._measurements(scd41_enabled, pms5003_enabled))
         self.measurements = tuple(item for item in definitions if item.enabled)
         # Include disabled groups so previously discovered entities still go offline.
         self.availability_topics = tuple(dict.fromkeys(item.availability for item in definitions if item.availability))

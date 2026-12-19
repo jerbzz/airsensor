@@ -206,13 +206,18 @@ Physical and live broker checks remain pending for 5.5j.
 
 ### 5.5e — Simplify application startup
 
-- [ ] Pass validated sensor sections and explicit options to constructors.
-  Let the application decide when fast proximity sampling is needed. Avoid
-  rebuilding nested dictionaries or passing broker credentials to sensors.
-- [ ] Review moving logging and signal registration to the entry point so tests
-  can construct `Airsensor` normally without bypassing `__init__()`.
-- **Verify** startup with the LCD and MQTT independently disabled, missing MQTT
-  identity, partial initialisation failure and cleanup after an exception.
+- [x] Pass validated sensor sections and a fast-input flag to `SensorManager`.
+  The application decides when to sample proximity. Reporting receives only
+  the two add-on enable flags.
+- [x] Load configuration, set up logging and register shutdown handlers in
+  `main()`. Tests now construct `Airsensor` with validated settings.
+
+**Verified locally.** All 145 tests passed, including independent LCD and MQTT
+startup, missing MQTT identity and cleanup after failures. A separate entry-point
+check with simulated hardware verified invalid settings, file and stdout logs,
+headless sensing and both registered shutdown callbacks. Local Pylint scored
+9.41/10 with Pi driver imports unresolved on Windows. Physical service and
+signal delivery checks remain pending for 5.5j.
 
 ### 5.5f — Give display timing one owner
 

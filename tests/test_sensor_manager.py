@@ -51,13 +51,13 @@ class SensorManagerTests(SensorTestCase):
 
     def test_default_addons_stay_off(self):
         """A fresh install must not try to open either optional device."""
-        sensors.SensorManager(self.config)
+        self.configured_manager()
         self.scd.assert_not_called()
         self.pm.assert_not_called()
 
     def test_fast_inputs_share_a_snapshot_with_normal_readings(self):
         """Only one group reads the light driver, even during recovery."""
-        manager = sensors.SensorManager(self.config)
+        manager = self.configured_manager(fast_inputs=True)
         self.assertEqual(manager.read_inputs().proximity, 42)
         self.bme.update_sensor.assert_not_called()
         first = manager.read_all()["enviro"]
@@ -73,15 +73,6 @@ class SensorManagerTests(SensorTestCase):
         self.clock.monotonic.return_value = 60
         self.assertEqual(manager.read_inputs().proximity, 42)
         self.assertEqual(manager.read_all()["enviro"].lux, 18)
-
-    def test_no_fast_polling_without_screen_rotation(self):
-        """Single-screen and headless installations still collect ambient light."""
-        for enabled, screens in ((False, ["co2", "baro"]), (True, ["baro"]), (True, [])):
-            with self.subTest(enabled=enabled, screens=screens):
-                self.config["display"].update(enabled=enabled, screens=screens)
-                manager = sensors.SensorManager(self.config)
-                self.assertIsNone(manager.inputs)
-                self.assertEqual(manager.read_all()["enviro"].lux, 18)
 
     def test_hardware_combinations(self):
         """The base board works with either, both or neither add-on."""

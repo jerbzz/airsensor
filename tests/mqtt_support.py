@@ -24,7 +24,7 @@ def mock_client(test):
 
 def make_mqtt(scd=True, pm=True, version="v2-dev (abc1234)", **settings):
     """Build a real manager with the selected add-ons."""
-    report = SensorReport({"scd41": {"enabled": scd}, "pms5003": {"enabled": pm}})
+    report = SensorReport(scd41_enabled=scd, pms5003_enabled=pm)
     config = deepcopy(DEFAULTS["mqtt"])
     config["base_topic"] = BASE_TOPIC
     config["device"].update(settings.pop("device", {"identifier": "airsensor_01"}))

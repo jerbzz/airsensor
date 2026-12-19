@@ -287,7 +287,7 @@ class PMS5003Tests(SensorTestCase):
     def test_timeout_closes_port_and_retry_warms_up_again(self):
         """A replacement driver needs a complete warm-up after the retry delay."""
         self.config["pms5003"]["enabled"] = True
-        manager = sensors.SensorManager(self.config)
+        manager = self.configured_manager()
         driver = self.pm.return_value
         driver.read.side_effect = [TimeoutError(), driver.read.return_value]
         self.clock.monotonic.return_value = 30
