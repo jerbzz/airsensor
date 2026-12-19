@@ -232,7 +232,7 @@ class InstallerTests(unittest.TestCase):
             call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "install", "--no-cache-dir",
                  "--only-binary=:all:", "-r", "requirements.txt", cwd=release),
             call("chown", "-R", "root:root", env),
-            call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "check", cwd=release),
+            call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "check", "--no-cache-dir", cwd=release),
             call("runuser", "-u", "airsensor", "--", python, "check.py", self.config, cwd=release),
         ])
 

@@ -137,7 +137,7 @@ def build(release, config_path):
     as_sensor(python, "-m", "pip", "install", "--no-cache-dir", "--only-binary=:all:", "-r", "requirements.txt")
     run("chown", "-R", "root:root", env)
     print("Checking dependencies and settings.", flush=True)
-    as_sensor(python, "-m", "pip", "check")
+    as_sensor(python, "-m", "pip", "check", "--no-cache-dir")
     as_sensor(python, "check.py", config_path)
 
 
