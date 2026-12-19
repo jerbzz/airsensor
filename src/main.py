@@ -56,7 +56,7 @@ class Airsensor:
     """Coordinate sensing and outputs using validated settings."""
 
     INPUT_INTERVAL = 0.1
-    REFRESH_INTERVAL = 1.0
+    ENVIRONMENT_INTERVAL = 1.0
 
     def __init__(self, config: dict):
         self.config = config
@@ -67,9 +67,7 @@ class Airsensor:
         self.display: DisplayManager | None = None
         self.mqtt: MQTTManager | None = None
 
-        # Timing
         self.update_interval = config["general"]["update_interval"]
-        self.display_cycle_time = config["display"]["cycle_time"]
 
     def handle_signal(self, signum, _frame):
         """Handle shutdown signals"""
@@ -115,7 +113,7 @@ class Airsensor:
     def run(self):
         """Finish any active read before closing the hardware."""
         logger.info("Reporting every %ss, rotating the LCD every %ss",
-                    self.update_interval, self.display_cycle_time)
+                    self.update_interval, self.config["display"]["cycle_time"])
         try:
             with ThreadPoolExecutor(max_workers=2) as executor:
                 self._run_loop(executor)
@@ -128,7 +126,7 @@ class Airsensor:
 
     def _run_loop(self, executor: Executor):
         """Refresh the LCD independently of rotation, serial reads and reporting."""
-        readings = SamplingSchedule(self.sensors.read_environment, self.REFRESH_INTERVAL)
+        readings = SamplingSchedule(self.sensors.read_environment, self.ENVIRONMENT_INTERVAL)
         particles = SamplingSchedule(self.sensors.read_particles, self.update_interval)
         inputs = None
         if self.sensors.inputs:
@@ -137,8 +135,8 @@ class Airsensor:
         latest = {}
         last_particles = {}
         pending_particles = {}
-        next_screen = None
-        next_refresh = time.monotonic()
+        if self.display:
+            self.display.start_refresh(time.monotonic())
         next_report = time.monotonic() + 10  # Let the sensors settle before the first publication.
         while not self.stopping.is_set():
             now = time.monotonic()
@@ -147,23 +145,14 @@ class Airsensor:
             pm = particles.poll(executor, now)
             if sample is not None:
                 latest.update(sample)
-                if self.display and next_screen is None:
-                    next_screen = now + self.display_cycle_time
             if pm:
                 last_particles = pending_particles = pm
 
-            if next_screen is not None:
-                withdrawn = controls is not None and self.display.hand_withdrawn(controls.proximity)
-                if withdrawn or (not self.display.hand_near and now >= next_screen):
-                    self.display.next_screen()
-                    next_screen = now + self.display_cycle_time
-                    next_refresh = now
-                if now >= next_refresh:
-                    frame = latest | last_particles
-                    if controls is not None:
-                        frame["enviro"] = replace(frame["enviro"], lux=controls.lux)
-                    self.display.update(frame)
-                    next_refresh = next_deadline(next_refresh, self.REFRESH_INTERVAL, now)
+            if self.display and latest and self.display.poll_refresh(now, controls):
+                frame = latest | last_particles
+                if controls is not None:
+                    frame["enviro"] = replace(frame["enviro"], lux=controls.lux)
+                self.display.update(frame)
 
             if now >= next_report and "enviro" in latest:
                 self._publish(latest | pending_particles)

@@ -60,6 +60,7 @@ def _pm_colour(pm25):
 class DisplayManager:
     """Manages the Enviro+ ST7735 LCD display"""
 
+    REFRESH_INTERVAL = 1.0
     PROXIMITY_NEAR = 1500
     PROXIMITY_FAR = 500
 
@@ -70,6 +71,8 @@ class DisplayManager:
         self.draw = None
         self.fonts = {}
         self.current_screen = 0
+        self._next_screen = None
+        self._next_refresh = 0.0
         self.hand_near = False
         self.screens = config["screens"]
         self._initialise()
@@ -130,6 +133,33 @@ class DisplayManager:
     def clear(self):
         """Clear the display"""
         self.draw.rectangle((0, 0, WIDTH, HEIGHT), BLACK)
+
+    def start_refresh(self, now: float):
+        """Anchor refresh to sampling startup. Rotation starts with the first frame."""
+        self._next_refresh = now
+        self._next_screen = None
+
+    def poll_refresh(self, now: float, controls) -> bool:
+        """Advance timers and return whether to draw a frame on this tick."""
+        if not self.screens:
+            return False
+        if self._next_screen is None:
+            self._next_screen = now + self.config["cycle_time"]
+
+        # No new sample leaves a hold intact. A failed sample releases it.
+        withdrawn = controls is not None and self.hand_withdrawn(controls.proximity)
+        if withdrawn or (not self.hand_near and now >= self._next_screen):
+            self.next_screen()
+            self._next_screen = now + self.config["cycle_time"]
+            self._next_refresh = now
+
+        if now < self._next_refresh:
+            return False
+        # Keep the cadence after small delays, skipping missed frames.
+        self._next_refresh += self.REFRESH_INTERVAL
+        if self._next_refresh <= now:
+            self._next_refresh = now + self.REFRESH_INTERVAL
+        return True
 
     def _select_screen(self, data):
         """Keep a held screen selected even if its readings disappear."""

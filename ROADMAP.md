@@ -219,14 +219,24 @@ headless sensing and both registered shutdown callbacks. Local Pylint scored
 9.41/10 with Pi driver imports unresolved on Windows. Physical service and
 signal delivery checks remain pending for 5.5j.
 
+### Interim Pi check after 5.5e
+
+**User verified on the Pi at `cfaebfd`.** The interim check of Phases 5.5a–e
+looked good, with no issues reported. The detailed hardware and broker checks
+in 5.5j remain open.
+
 ### 5.5f — Give display timing one owner
 
-- [ ] Keep sampling and reporting in the application. Bring refresh and rotation
-  deadlines together with screen selection and gesture handling in the display.
-  Preserve the worker pool and one outstanding read per schedule.
-- **Verify** with a simulated clock and a delayed serial read. Check one-second
-  refresh, hold on approach, one advance on withdrawal, recovery after proximity
-  failure and unchanged reporting frequency. Cover zero, one and multiple screens.
+- [x] Moved refresh and rotation deadlines into `DisplayManager` alongside
+  gesture handling. The application still schedules reads, assembles frames
+  and reports measurements. The worker pool and pending read limits are unchanged.
+
+**Verified locally.** All 149 tests passed, including zero, one and multiple
+screens, one-second refresh, missed frames, hold, withdrawal and proximity
+failure. With a simulated clock and a pending PM read, one- and three-screen
+runs matched `cfaebfd` for frame times, light values, rotation and MQTT reports
+at 10, 30 and 50 seconds. Local Pylint stayed at 9.41/10 with Pi driver imports
+unresolved on Windows. Pi verification of 5.5f remains pending.
 
 ### 5.5g — Clarify sensor interfaces and reading freshness
 

@@ -108,6 +108,48 @@ class DisplayTests(unittest.TestCase):
                 labels = [call.args[1] for call in self.display.draw.text.call_args_list]
                 self.assertIn(expected, labels)
 
+    def test_refresh_skips_missed_frames_and_starts_rotation_with_data(self):
+        """A slow first sample still gets a full turn on screen."""
+        self.display.start_refresh(0)
+        self.assertTrue(self.display.poll_refresh(12, None))
+        self.assertFalse(self.display.poll_refresh(12.1, None))
+        self.assertTrue(self.display.poll_refresh(13, None))
+        self.assertEqual(self.display.current_screen, 0)
+        self.assertTrue(self.display.poll_refresh(22, None))
+        self.assertEqual(self.display.current_screen, 1)
+
+    def test_withdrawal_redraws_between_refreshes_and_restarts_rotation(self):
+        self.display.start_refresh(0)
+        self.display.poll_refresh(0, None)
+        self.assertFalse(self.display.poll_refresh(0.1, SimpleNamespace(proximity=1800)))
+        self.assertTrue(self.display.poll_refresh(0.3, SimpleNamespace(proximity=0)))
+        self.assertEqual(self.display.current_screen, 1)
+        self.assertFalse(self.display.poll_refresh(1, None))
+        self.assertTrue(self.display.poll_refresh(1.3, None))
+        self.display.poll_refresh(10, None)
+        self.assertEqual(self.display.current_screen, 1)
+        self.assertTrue(self.display.poll_refresh(10.3, None))
+        self.assertEqual(self.display.current_screen, 2)
+
+    def test_failed_input_releases_overdue_rotation(self):
+        self.display.start_refresh(0)
+        self.display.poll_refresh(0, SimpleNamespace(proximity=1800))
+        self.assertTrue(self.display.poll_refresh(10, None))
+        self.assertEqual(self.display.current_screen, 0)
+        self.assertTrue(self.display.poll_refresh(10.1, SimpleNamespace(proximity=None)))
+        self.assertEqual(self.display.current_screen, 1)
+
+    def test_zero_and_one_screen_refresh(self):
+        self.display.start_refresh(0)
+        self.display.screens = []
+        self.assertFalse(self.display.poll_refresh(0, None))
+        self.display.screens = ["baro"]
+        self.assertTrue(self.display.poll_refresh(0, None))
+        self.assertFalse(self.display.poll_refresh(0.9, None))
+        self.assertTrue(self.display.poll_refresh(1, None))
+        self.assertTrue(self.display.poll_refresh(10, None))
+        self.assertEqual(self.display.current_screen, 0)
+
     def test_one_advance_per_withdrawal(self):
         """Ignore a held hand and readings between the two thresholds."""
         values = [0, 1600, 1800, 1400, 600, 300, 0, 1600, 0]

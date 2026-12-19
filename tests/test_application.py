@@ -39,7 +39,13 @@ class ApplicationTests(SensorTestCase):
         self.client = mock_client(self)
         self.app = main.Airsensor(self.config)
         self.now = 0
-        self.app.display = Mock(hand_near=False)
+        with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
+            from src.display import DisplayManager
+
+        with patch.object(DisplayManager, "_initialise"):
+            self.app.display = DisplayManager(self.config["display"])
+        self.app.display.update = Mock()
+        self.app.display.close = Mock()
         self.app.mqtt = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
 
@@ -320,13 +326,13 @@ class ApplicationTests(SensorTestCase):
         """A pending serial read leaves all other schedules independent."""
         self.app.sensors = self.manager(scd=True)
         self.app.sensors.read_particles = Mock(return_value=Future())
-        self.app.display_cycle_time = 5
+        self.config["display"]["cycle_time"] = 5
         self.light.get_lux.side_effect = lambda **kwargs: self.now
         self.app.mqtt = Mock()
         reports, frames, turns = [], [], []
         self.app.mqtt.publish_data.side_effect = lambda data: reports.append(self.now)
         self.app.display.update.side_effect = lambda data: frames.append((self.now, data["enviro"].lux))
-        self.app.display.next_screen.side_effect = lambda: turns.append(self.now)
+        self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))
         self.run_at(range(32))
         self.assertEqual(frames, [(t, t - 1) for t in range(1, 32)])
         self.assertEqual(turns, [6, 11, 16, 21, 26, 31])
@@ -411,14 +417,8 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors = self.manager()
         self.app.sensors.inputs = Mock()
         self.app.sensors.read_inputs = lambda: sensors.EnviroData(proximity=1800 if 2 <= self.now < 8 else 0)
-        self.app.display_cycle_time = 5
+        self.config["display"]["cycle_time"] = 5
         self.app.mqtt = Mock()
-        with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
-            from src.display import DisplayManager
-
-        with patch.object(DisplayManager, "_initialise"):
-            self.app.display = DisplayManager(self.config["display"] | {"screens": ["co2", "baro"]})
-        self.app.display.update = Mock()
         turns = []
         self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))
         self.run_at(range(15))
