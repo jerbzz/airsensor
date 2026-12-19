@@ -131,7 +131,7 @@ safety categories from these cross-sensitive channels.
 
 ## Later phases
 
-- **3** - Review package layout, shared readings and configuration handling across the application. The app and installer now share a dictionary-based YAML loader for fresh v2 installs. Local tests cover the shipped defaults, partial v2 files, invalid settings and application startup with mocked hardware. Fresh installation on the Pi still needs verification.
+- **3** - Review package layout, shared readings and configuration handling across the application. The app and installer share a dictionary-based YAML loader. Local tests cover the shipped defaults, partial v2 files, invalid settings and application startup with mocked hardware. **Existing Pi installation verified on `e66e556` (2026-12-19).** After restart, the development checkout accepted the existing settings, connected to the MQTT broker and logged fresh Enviro+, SCD41 and PMS5003 readings. The LCD was visually confirmed working. The fresh SD-card install is planned for Phase 5.
 - **4** - Evaluate MQTT device discovery, per-device identifiers and diagnostics. Check availability after reconnect and verify that migration preserves Home Assistant entities and history.
 - **4.5** - improve the appearance of the display screen images.
 - **5** - Test fresh installs, repeat runs and upgrades on the Pi Zero 2 W. Check hardware detection, prompts, UART setup, pip cache permissions and preservation of settings and previous installs.
