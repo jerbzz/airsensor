@@ -47,9 +47,13 @@ bash airsensor-install.sh
 ```
 
 This downloads the latest v2 branch, enables I²C and SPI and starts the service.
-Reboot if either interface was previously disabled. For the PMS5003, use
-`sudo raspi-config` to enable the serial hardware and disable the serial login
-console if needed. Check the configured port before rebooting.
+Reboot after the first install to apply the boot settings.
+
+If you use a PMS5003 on the Enviro+ socket and need to set up the GPIO UART,
+run `bash airsensor-install.sh --pms5003-uart` in place of the last command.
+This enables the UART and disables the serial login console. Use SSH or a local
+terminal for this step. Enable `pms5003.enabled` in the settings below, check
+that `pms5003.serialport` points to the header UART, and reboot.
 
 ### 3. Check settings
 

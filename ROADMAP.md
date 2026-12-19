@@ -136,7 +136,8 @@ safety categories from these cross-sensitive channels.
 - **4.5** - improve the appearance of the display screen images.
 - **5** - Test fresh installs, repeat runs and upgrades on the Pi Zero 2 W. Check hardware detection, prompts, UART setup, pip cache permissions and preservation of settings and previous installs.
   - Test a completely clean installation on the latest Raspberry Pi OS, starting from a freshly imaged SD card. Verify that the installer configures GPIO, SPI and UART correctly, installs all dependencies and starts Airsensor successfully after a cold boot, without manual workarounds.
-  - Configure `dtoverlay=spi0-2cs,no_miso` to free GPIO9 for the Enviro+ LCD. This resolved the cold-boot failure on kernel `6.18.65+rpt-rpi-v8` after upgrading from 6.12.47. Preserve existing boot settings, avoid duplicate overlays and verify after reboot.
+  - Cold-boot the fresh card with the installer’s standard SPI setup. If the LCD fails because SPI0 claims GPIO9, compare with `dtoverlay=spi0-2cs,no_miso` on the same card. This overlay resolved the cold-boot failure on kernel `6.18.65+rpt-rpi-v8` after upgrading from 6.12.47.
+  - **Verified locally.** All 120 unit tests passed. Installer tests cover opt-in PMS5003 UART setup, pip with its cache disabled, settings migration and preservation, and keeping the previous release when a candidate fails. Still to verify on the Pi Zero 2 W are dependency installation, the LCD and sensors after cold boot, fresh PMS5003 frames, a repeat run and an upgrade.
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
 - **6.5** - clean up documentation - "less is more"
 - **7** - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.

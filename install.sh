@@ -12,4 +12,4 @@ trap 'rm -rf -- "$work"' EXIT
 curl -fsSL https://codeload.github.com/jerbzz/airsensor/tar.gz/refs/heads/v2 |
     tar -xz --strip-components=1 -C "$work"
 cd "$work"
-sudo /usr/bin/python3 -I install.py
+sudo /usr/bin/python3 -I install.py "$@"
