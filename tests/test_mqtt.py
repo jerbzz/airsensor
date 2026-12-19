@@ -5,8 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import call
 
+from paho.mqtt.client import MQTT_ERR_NO_CONN
+
 from src.mqtt_manager import MQTTManager
-from tests.mqtt_support import BASE_TOPIC, make_mqtt, mock_client, published_messages
+from tests.mqtt_support import BASE_TOPIC, connect_client, make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import sensors
 
 
@@ -18,8 +20,7 @@ class MQTTTests(unittest.TestCase):
 
     def connect(self, failed=False):
         """Simulate a Paho connection response."""
-        reason = SimpleNamespace(is_failure=failed)
-        self.client.on_connect(self.client, None, None, reason, None)
+        connect_client(self.client, failed)
 
     def discovery(self):
         """Collect retained discovery messages and reject duplicate topics."""
@@ -65,6 +66,8 @@ class MQTTTests(unittest.TestCase):
         sensor = self.discovery()["ha/sensor/airsensor_temp_diagnostic/config"]
         self.assertEqual(sensor["state_topic"], f"{BASE_TOPIC}/temperature_diagnostic")
         self.assertEqual(sensor["entity_category"], "diagnostic")
+        self.assertEqual(sensor["device_class"], "temperature")
+        self.assertEqual(sensor["suggested_display_precision"], 1)
         self.assertEqual(sensor["device"], {"identifiers": ["pi"], "name": "Example sensor",
                                             "manufacturer": "Example", "sw_version": "v2-dev (abc1234)"})
 
@@ -81,9 +84,24 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(entities["homeassistant/sensor/airsensor_pm25/config"]["unit_of_measurement"], "μg/m³")
         self.assertEqual(entities["homeassistant/sensor/airsensor_oxi/config"]["unit_of_measurement"], "Ω")
 
+    def test_disabled_groups_stay_offline(self):
+        """Keep previously discovered optional entities offline after disabling their source."""
+        manager = make_mqtt(scd=False, pm=False)
+        self.connect()
+        topics = ("scd41/availability", "scd41/temperature/availability", "scd41/humidity/availability",
+                  "pms5003/availability")
+        for topic in topics:
+            self.client.publish.assert_any_call(f"{BASE_TOPIC}/{topic}", "offline", retain=True)
+        report = self.publish(manager, enviro=sensors.EnviroData(temperature=20),
+                              scd41=sensors.SCD41Data(700, 22, 50, 1000), pms5003=sensors.PMS5003Data(pm25=5))
+        self.assertEqual({topic: report[topic] for topic in topics}, dict.fromkeys(topics, "offline"))
+        self.assertEqual(report["temperature"], 20)
+        self.assertNotIn("co2", report)
+        self.assertNotIn("pm25", report)
+
     def test_default_base_topic(self):
         """Omitting base_topic uses the application fallback."""
-        MQTTManager({"mqtt": {}, "scd41": {"enabled": False}, "pms5003": {"enabled": False}})
+        MQTTManager({}, sensors.SensorReport({"scd41": {"enabled": False}, "pms5003": {"enabled": False}}))
         sensor = self.discovery()["homeassistant/sensor/airsensor_lux/config"]
         self.assertEqual(sensor["state_topic"], "airsensor/lux")
 
@@ -101,15 +119,85 @@ class MQTTTests(unittest.TestCase):
         make_mqtt()
         self.connect()
         first = self.client.publish.call_args_list.copy()
-        self.assertEqual(len(first), 18)
-        self.assertEqual(first[:4], [
-            call(f"{BASE_TOPIC}/{source}/availability", "offline", qos=1, retain=True)
-            for source in ("scd41", "scd41/temperature", "scd41/humidity")
-        ] + [call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True)])
+        self.assertEqual(len(first), 19)
+        self.assertEqual(first[:5], [call(f"{BASE_TOPIC}/availability", "offline", retain=True)] + [
+            call(f"{BASE_TOPIC}/{source}/availability", "offline", retain=True)
+            for source in ("scd41", "scd41/temperature", "scd41/humidity", "pms5003")
+        ])
         self.assertIn(call(f"{BASE_TOPIC}/version", "v2-dev (abc1234)", qos=1, retain=True), first)
         self.client.publish.reset_mock()
         self.connect()
         self.assertEqual(self.client.publish.call_args_list, first)
+
+    def test_reconnect_publishes_fresh_measurements_before_device_is_online(self):
+        """Invalidate missing readings and hold cached PM and unsettled SCD41 fields offline."""
+        manager = start_reporting(make_mqtt(), self.client, sensors.EnviroData(oxidising=1100, reducing=2000))
+        self.client.on_disconnect(self.client, None, None, SimpleNamespace(is_failure=False), None)
+        manager.publish_data({"enviro": sensors.EnviroData(oxidising=1200)})
+        self.client.publish.assert_not_called()
+
+        self.connect()
+        online = call(f"{BASE_TOPIC}/availability", "online", retain=True)
+        self.assertNotIn(online, self.client.publish.call_args_list)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/pms5003/availability", "offline", retain=True)
+
+        self.publish(manager, pms5003=sensors.PMS5003Data(pm25=7, cached=True))
+        self.assertNotIn(online, self.client.publish.call_args_list)
+
+        report = self.publish(manager, enviro=sensors.EnviroData(oxidising=1300),
+                              scd41=sensors.SCD41Data(701, None, None, 987),
+                              pms5003=sensors.PMS5003Data(pm25=7, cached=True))
+        self.assertEqual(report["oxi"], 1300)
+        self.assertEqual(report["red"], "None")
+        self.assertEqual(report["co2"], 701)
+        for key in ("temperature", "humidity"):
+            self.assertNotIn(key, report)
+            self.assertEqual(report[f"scd41/{key}/availability"], "offline")
+        self.assertNotIn("pm25", report)
+        self.assertNotIn("pms5003/availability", report)
+        self.assertEqual(self.client.publish.call_args_list[-1], online)
+
+        self.publish(manager, pms5003=sensors.PMS5003Data(pm1=0, pm25=0, pm10=0))
+        messages = self.client.publish.call_args_list
+        self.assertLess(messages.index(call(f"{BASE_TOPIC}/pm25", 0)),
+                        messages.index(call(f"{BASE_TOPIC}/pms5003/availability", "online", retain=True)))
+
+    def test_failed_publish_leaves_first_report_pending(self):
+        """Retry on the next report if the network drops before the batch is sent."""
+        manager = make_mqtt(scd=False, pm=False)
+        self.connect()
+        env = sensors.EnviroData(lux=10)
+        successful = self.client.publish.return_value
+
+        def fail_light(topic, _payload, **_options):
+            return SimpleNamespace(rc=MQTT_ERR_NO_CONN) if topic == f"{BASE_TOPIC}/lux" else successful
+
+        self.client.publish.side_effect = fail_light
+        with self.assertLogs("src.mqtt_manager", level="ERROR") as messages:
+            failed = self.publish(manager, enviro=env)
+        self.assertIn(f"Could not publish {BASE_TOPIC}/lux", messages.output[0])
+        self.assertNotIn("availability", failed)
+        self.client.publish.side_effect = None
+        retried = self.publish(manager, enviro=env)
+        self.assertEqual(retried["lux"], 10)
+        self.assertEqual(retried["availability"], "online")
+
+    def test_publish_order_uses_the_report_without_sensor_specific_rules(self):
+        """State, group readiness and device readiness are sent in that order for any measurement."""
+        measurement = sensors.Measurement("example", "Example", "lx", availability="example/availability")
+        report = SimpleNamespace(
+            measurements=(measurement,),
+            availability_topics=(measurement.availability,),
+            prepare=lambda _data: ({measurement: 12}, {measurement.availability: True}),
+        )
+        manager = MQTTManager({"base_topic": BASE_TOPIC}, report)
+        self.connect()
+        self.publish(manager)
+        self.assertEqual(self.client.publish.call_args_list, [
+            call(f"{BASE_TOPIC}/example", 12),
+            call(f"{BASE_TOPIC}/example/availability", "online", retain=True),
+            call(f"{BASE_TOPIC}/availability", "online", retain=True),
+        ])
 
     def test_rejected_connection_does_not_announce_online(self):
         """Rejected credentials must leave the device offline."""
@@ -129,10 +217,11 @@ class MQTTTests(unittest.TestCase):
         manager = make_mqtt(discovery=False, version="v2.0.0")
         self.connect()
         self.assertEqual(self.client.publish.call_args_list, [
-            call(f"{BASE_TOPIC}/scd41/availability", "offline", qos=1, retain=True),
-            call(f"{BASE_TOPIC}/scd41/temperature/availability", "offline", qos=1, retain=True),
-            call(f"{BASE_TOPIC}/scd41/humidity/availability", "offline", qos=1, retain=True),
-            call(f"{BASE_TOPIC}/availability", "online", qos=1, retain=True),
+            call(f"{BASE_TOPIC}/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/scd41/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/scd41/temperature/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/scd41/humidity/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/pms5003/availability", "offline", retain=True),
             call(f"{BASE_TOPIC}/version", "v2.0.0", qos=1, retain=True),
         ])
         manager.publish_data({"scd41": SimpleNamespace(co2=700, temperature=21.23, humidity=45)})
@@ -157,7 +246,9 @@ class MQTTTests(unittest.TestCase):
         pm = sensors.PMS5003Data(pm1=0, pm25=7, pm10=12)
         for enabled in (False, True):
             with self.subTest(scd41=enabled):
-                messages = self.publish(make_mqtt(scd=enabled), enviro=env, scd41=scd, pms5003=pm)
+                manager = make_mqtt(scd=enabled)
+                self.connect()
+                messages = self.publish(manager, enviro=env, scd41=scd, pms5003=pm)
                 suffix = "_diagnostic" if enabled else ""
                 expected = {
                     f"temperature{suffix}": -3.46, f"humidity{suffix}": 48.33,
@@ -172,7 +263,9 @@ class MQTTTests(unittest.TestCase):
 
     def test_zero_particulates_are_valid(self):
         """Distinguish clean air from missing measurements."""
-        make_mqtt().publish_data({"pms5003": sensors.PMS5003Data(pm1=0, pm25=0, pm10=0)})
+        manager = make_mqtt()
+        self.connect()
+        manager.publish_data({"pms5003": sensors.PMS5003Data(pm1=0, pm25=0, pm10=0)})
         for key in ("pm1", "pm25", "pm10"):
             self.client.publish.assert_any_call(f"{BASE_TOPIC}/{key}", 0)
 
@@ -185,6 +278,7 @@ class MQTTTests(unittest.TestCase):
     def test_offline_scd41_keeps_bme280_diagnostic(self):
         """Do not switch temperature sources during an outage."""
         manager = make_mqtt()
+        self.connect()
         env = sensors.EnviroData(temperature=30, humidity=35)
         offline = self.publish(manager, enviro=env, scd41=None, pms5003=None)
         self.assertEqual(offline["availability"], "online")
@@ -205,6 +299,7 @@ class MQTTTests(unittest.TestCase):
     def test_scd41_thermal_availability_tracks_each_measurement(self):
         """CO2 remains online during settling; publish fresh values before availability."""
         manager = make_mqtt()
+        self.connect()
         settling = self.publish(manager, scd41=sensors.SCD41Data(701, None, None, 987))
         self.assertEqual(settling["co2"], 701)
         self.assertEqual(settling["scd41/availability"], "online")
@@ -216,7 +311,7 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(partial["scd41/humidity/availability"], "offline")
         self.assertLess(self.client.publish.call_args_list.index(call(f"{BASE_TOPIC}/temperature", 21.5)),
                         self.client.publish.call_args_list.index(call(
-                            f"{BASE_TOPIC}/scd41/temperature/availability", "online", qos=1, retain=True)))
+                            f"{BASE_TOPIC}/scd41/temperature/availability", "online", retain=True)))
         ready = self.publish(manager, scd41=sensors.SCD41Data(703, 21.5, 48, 1173))
         self.assertEqual(ready["scd41/humidity/availability"], "online")
         self.assertEqual(ready["humidity"], 48)
@@ -224,6 +319,7 @@ class MQTTTests(unittest.TestCase):
     def test_zero_and_subzero_readings(self):
         """Zero is a measurement and temperatures may be negative."""
         manager = make_mqtt(scd=False)
+        self.connect()
         for temperature in (0, -3.5):
             with self.subTest(temperature=temperature):
                 env = sensors.EnviroData(temperature=temperature, humidity=0, lux=0)
@@ -234,7 +330,7 @@ class MQTTTests(unittest.TestCase):
 
     def test_invalid_light_is_omitted(self):
         """Skip missing and non-finite values while continuing to publish gas readings."""
-        manager = make_mqtt()
+        manager = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         for lux in (None, float("nan"), float("inf"), float("-inf")):
             with self.subTest(lux=lux):
                 messages = self.publish(manager, enviro=sensors.EnviroData(lux=lux, oxidising=1000))
@@ -253,14 +349,18 @@ class MQTTTests(unittest.TestCase):
         ]
         for source, reading, missing, valid, expected in cases:
             with self.subTest(source=source, missing=missing):
-                manager = make_mqtt(scd=source == "scd41")
+                manager = start_reporting(make_mqtt(scd=source == "scd41"), self.client, sensors.EnviroData(lux=0))
                 messages = self.publish(manager, **{source: reading})
-                self.assertNotIn(missing, messages)
+                if source == "pms5003":
+                    self.assertEqual(messages[missing], "None")
+                else:
+                    self.assertNotIn(missing, messages)
                 self.assertEqual(messages.get(valid), expected)
 
     def test_warmup_and_invalid_samples_have_different_availability(self):
         """An empty PM sample is expected during warm-up. Invalid samples are unusable."""
         manager = make_mqtt()
+        self.connect()
         warming = self.publish(manager, pms5003=sensors.PMS5003Data())
         self.assertNotIn("pms5003/availability", warming)
         invalid = self.publish(manager, pms5003=sensors.PMS5003Data(pm25=float("inf")),

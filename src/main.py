@@ -20,7 +20,7 @@ from threading import Event
 sys.path.insert(0, str(Path(__file__).parent))
 
 import yaml
-from sensors import SensorManager
+from sensors import SensorManager, SensorReport
 from display import DisplayManager
 from mqtt_manager import MQTTManager
 from version import software_version
@@ -134,7 +134,7 @@ class Airsensor:
             # Initialise MQTT
             if self.config['mqtt']['enabled']:
                 logger.info("Initialising MQTT...")
-                self.mqtt = MQTTManager(self.config, version)
+                self.mqtt = MQTTManager(self.config["mqtt"], SensorReport(self.config), version)
 
             logger.info("Initialisation complete!")
 

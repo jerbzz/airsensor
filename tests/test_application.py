@@ -9,7 +9,7 @@ from threading import Event
 from unittest.mock import Mock, patch
 
 from src import mqtt_manager
-from tests.mqtt_support import make_mqtt, mock_client, published_messages
+from tests.mqtt_support import make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import SensorTestCase, sensors
 
 
@@ -44,7 +44,7 @@ class ApplicationTests(SensorTestCase):
         self.app.display_cycle_time = 10
         self.app.stopping = Event()
         self.app.display = Mock(hand_near=False)
-        self.app.mqtt = make_mqtt()
+        self.app.mqtt = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
 
     def test_startup_announces_version_at_warning_level(self):

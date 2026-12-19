@@ -2,7 +2,12 @@
 
 from unittest.mock import patch
 
+from paho.mqtt.client import MQTT_ERR_SUCCESS
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.reasoncodes import ReasonCode
+
 from src.mqtt_manager import MQTTManager
+from src.sensors import SensorReport
 
 BASE_TOPIC = "test/airsensor"
 
@@ -11,16 +16,28 @@ def mock_client(test):
     """Replace the network client until this test finishes."""
     client = test.enterContext(patch("src.mqtt_manager.mqtt.Client", autospec=True)).return_value
     client.is_connected.return_value = True
+    client.publish.return_value.rc = MQTT_ERR_SUCCESS
     return client
 
 
 def make_mqtt(scd=True, pm=True, version="v2-dev (abc1234)", **settings):
     """Build a real manager with the selected add-ons."""
-    return MQTTManager({
-        "mqtt": {"base_topic": BASE_TOPIC, **settings},
-        "scd41": {"enabled": scd},
-        "pms5003": {"enabled": pm},
-    }, version)
+    report = SensorReport({"scd41": {"enabled": scd}, "pms5003": {"enabled": pm}})
+    return MQTTManager({"base_topic": BASE_TOPIC, **settings}, report, version)
+
+
+def connect_client(client, failed=False):
+    """Deliver a Paho connection result without a network connection."""
+    reason = ReasonCode(PacketTypes.CONNACK, "Not authorized" if failed else "Success")
+    client.on_connect(client, None, None, reason, None)
+
+
+def start_reporting(manager, client, env):
+    """Complete the first report before testing changes within a connected session."""
+    connect_client(client)
+    manager.publish_data({"enviro": env})
+    client.publish.reset_mock()
+    return manager
 
 
 def published_messages(client):
