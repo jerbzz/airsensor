@@ -9,6 +9,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+printf '%s\n' 'Downloading Airsensor v2 from GitHub.'
 curl -fsSL https://codeload.github.com/jerbzz/airsensor/tar.gz/refs/heads/v2 |
     tar -xz --strip-components=1 -C "$work"
 cd "$work"

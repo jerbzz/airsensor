@@ -16,6 +16,7 @@ UNIT = Path("/etc/systemd/system/airsensor.service")
 MODEL = Path("/proc/device-tree/model")
 DEFAULT_CONFIG = Path("config/config.yaml.default")
 BOOT_CONFIGS = (Path("/boot/firmware/config.txt"), Path("/boot/config.txt"))
+OS_DIST_PACKAGES = Path("/usr/lib/python3/dist-packages")
 # A 32-bit Python can run on a 64-bit kernel.
 IS_64_BIT_PYTHON = sys.maxsize > 2**32
 
@@ -25,18 +26,25 @@ def run(*args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True)
 
 
+def packaged_drivers():
+    """Name the OS packages that supply Python modules to this release."""
+    if IS_64_BIT_PYTHON:
+        return ("python3-spidev",)
+    return ("python3-spidev", "python3-pil", "python3-numpy")
+
+
 def prepare_system():
     """Install native packages and prepare service account directories."""
     if not shutil.which("raspi-config"):
         raise SystemExit("Raspberry Pi OS with raspi-config is required.")
+    print("Installing Raspberry Pi OS packages.", flush=True)
     run("apt-get", "update")
-    packages = ["python3-venv", "python3-spidev", "fonts-dejavu-core"]
-    if not IS_64_BIT_PYTHON:
-        # Use the OS builds and their shared-library dependencies on 32-bit images.
-        packages.extend(["python3-pil", "python3-numpy"])
-    run("apt-get", "install", "-y", "--no-install-recommends", *packages)
-    account = subprocess.run(["id", "-u", "airsensor"], check=False, stdout=subprocess.DEVNULL)
+    run("apt-get", "install", "-y", "--no-install-recommends", "python3-venv", "fonts-dejavu-core",
+        *packaged_drivers())
+    account = subprocess.run(["id", "-u", "airsensor"], check=False,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if account.returncode:
+        print("Creating the airsensor service account.", flush=True)
         run("useradd", "--system", "--user-group", "--no-create-home",
             "--shell", "/usr/sbin/nologin", "airsensor")
     run("usermod", "-aG", "gpio,i2c,spi,dialout", "airsensor")
@@ -81,6 +89,29 @@ def stage_settings(directory, source, pms5003, scd41):
     return staged
 
 
+def expose_packaged_drivers(env):
+    """Expose only the required OS modules and their package metadata to pip."""
+    files = subprocess.check_output(["dpkg-query", "--listfiles", *packaged_drivers()], text=True)
+    entries = set()
+    for name in files.splitlines():
+        path = Path(name)
+        if path != OS_DIST_PACKAGES and path.is_relative_to(OS_DIST_PACKAGES):
+            entries.add(path.relative_to(OS_DIST_PACKAGES).parts[0])
+    if not entries:
+        raise RuntimeError("No packaged Python drivers found in the OS package directory.")
+
+    # Keep these links outside the venv so pip leaves the OS packages in place.
+    drivers = env.parent / "os-python-packages"
+    drivers.mkdir()
+    for entry in sorted(entries):
+        source = OS_DIST_PACKAGES / entry
+        (drivers / entry).symlink_to(source, target_is_directory=source.is_dir())
+
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    site_packages = env / "lib" / version / "site-packages"
+    (site_packages / "airsensor-os-packages.pth").write_text(f"{drivers}\n", encoding="utf-8")
+
+
 def build(release, config_path):
     """Build and check the candidate before switching the service."""
     shutil.copytree("src", release / "src")
@@ -97,11 +128,14 @@ def build(release, config_path):
         run("runuser", "-u", "airsensor", "--", *args, cwd=release)
 
     python = env / "bin/python"
-    # Debian supplies the compiled spidev module for the Pi's system Python.
-    as_sensor("/usr/bin/python3", "-m", "venv", "--system-site-packages", env)
+    print("Creating the Airsensor Python environment.", flush=True)
+    as_sensor("/usr/bin/python3", "-m", "venv", env)
+    expose_packaged_drivers(env)
+    print("Installing Python packages.", flush=True)
     as_sensor(python, "-m", "pip", "install", "--no-cache-dir", "--only-binary=:all:", "-r", "requirements.txt")
     run("chown", "-R", "root:root", env)
-    # Check Airsensor's imports instead of auditing the inherited OS packages.
+    print("Checking dependencies and settings.", flush=True)
+    as_sensor(python, "-m", "pip", "check")
     as_sensor(python, "check.py", config_path)
 
 
@@ -171,6 +205,7 @@ def configure_hardware(pms5003_uart):
 
 def activate(release, reboot_required=False):
     """Keep the original service file for recovery."""
+    print("Installing and enabling the Airsensor service.", flush=True)
     if UNIT.exists() and not CURRENT.exists():
         backup = ROOT / "original.service"
         if not backup.exists():
@@ -181,13 +216,11 @@ def activate(release, reboot_required=False):
     run("install", "-m", "644", "airsensor.service", UNIT)
     run("systemctl", "daemon-reload")
     run("systemctl", "enable", "airsensor")
-    if reboot_required:
-        print("Reboot to apply the SPI0 overlay and start Airsensor with GPIO9 available for the LCD.")
-        return
-    subprocess.run(["systemctl", "reset-failed", "airsensor"], check=False)
-    run("systemctl", "restart", "airsensor")
-    print("Start requested. Check sudo journalctl -u airsensor -f")
-    print("Reboot to apply any I2C, SPI or UART boot changes.")
+    if not reboot_required:
+        print("Restarting the Airsensor service.", flush=True)
+        subprocess.run(["systemctl", "reset-failed", "airsensor"], check=False)
+        run("systemctl", "restart", "airsensor")
+    print("Airsensor installation complete. Please reboot the Pi.", flush=True)
 
 
 def install_release(pms5003_uart, staged_config=None):
@@ -195,6 +228,7 @@ def install_release(pms5003_uart, staged_config=None):
     release = Path(tempfile.mkdtemp(prefix="release-", dir=ROOT))
     try:
         build(release, staged_config or CONFIG)
+        print("Configuring hardware interfaces.", flush=True)
         reboot_required = configure_hardware(pms5003_uart)
         if staged_config is not None:
             # A hard link publishes the completed file and fails if settings already exist.
@@ -221,16 +255,20 @@ def main():
     if os.geteuid():  # pylint: disable=no-member  # The Raspberry Pi check above requires Linux.
         raise SystemExit("Run install.sh on your Raspberry Pi.")
 
+    print("Starting the Airsensor installer.", flush=True)
     existing = CONFIG.exists() or CONFIG.is_symlink()
     migrating = not existing and LEGACY.exists()
     pms5003, scd41 = False, False
-    if existing or migrating:
-        if args.pms5003 or args.scd41:
-            print("Keeping saved settings. --pms5003 and --scd41 apply only to fresh configurations.")
+    if existing:
+        print(f"Keeping existing settings in {CONFIG}.", flush=True)
+    elif migrating:
+        print(f"Migrating saved settings from {LEGACY}.", flush=True)
     else:
         pms5003, scd41 = new_sensor_settings(args)
         print(f"Fresh settings: PMS5003 {'enabled' if pms5003 else 'disabled'}, "
               f"SCD41 {'enabled' if scd41 else 'disabled'}.", flush=True)
+    if (existing or migrating) and (args.pms5003 or args.scd41):
+        print("--pms5003 and --scd41 apply only to fresh configurations.", flush=True)
 
     os.umask(0o022)
     prepare_system()

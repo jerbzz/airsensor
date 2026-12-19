@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from subprocess import CalledProcessError
+from subprocess import DEVNULL, CalledProcessError
 from unittest.mock import ANY, call, patch
 
 import install
@@ -21,7 +21,7 @@ class InstallerTests(unittest.TestCase):
         self.config = self.directory / "config.yaml"
         self.legacy = self.directory / "legacy.yaml"
 
-    def run_wizard(self, *flags, interactive=True, answers=()):
+    def _run_wizard(self, *flags, interactive=True, answers=()):
         """Run the CLI through settings publication with native tools mocked."""
         model = self.directory / "model"
         model.write_bytes(b"Raspberry Pi Zero 2 W\0")
@@ -103,21 +103,25 @@ class InstallerTests(unittest.TestCase):
             self.assertFalse(install.configure_spi())
         self.assertEqual(boot.read_bytes(), configured)
 
-    def test_activation_enables_service_without_restart_when_overlay_needs_reboot(self):
-        """Avoid starting the LCD driver while SPI0 may still claim GPIO9."""
+    def test_activation_reports_completion_and_defers_restart_if_needed(self):
+        """Use the same final reboot instruction whether or not the service starts now."""
         release = self.directory / "candidate"
-        with (patch.object(install, "UNIT", self.directory / "airsensor.service"),
-              patch.object(install, "CURRENT", self.directory / "current"),
-              patch.object(Path, "symlink_to"), patch.object(Path, "replace"),
-              patch.object(install, "run") as run, patch.object(install.subprocess, "run") as command):
-            install.activate(release, reboot_required=True)
-        run.assert_any_call("systemctl", "enable", "airsensor")
-        self.assertNotIn(call("systemctl", "restart", "airsensor"), run.call_args_list)
-        command.assert_not_called()
+        for reboot_required in (True, False):
+            with (self.subTest(reboot_required=reboot_required),
+                  patch.object(install, "UNIT", self.directory / "airsensor.service"),
+                  patch.object(install, "CURRENT", self.directory / "current"),
+                  patch.object(Path, "symlink_to"), patch.object(Path, "replace"), patch("builtins.print") as progress,
+                  patch.object(install, "run") as run, patch.object(install.subprocess, "run") as command):
+                install.activate(release, reboot_required)
+            run.assert_any_call("systemctl", "enable", "airsensor")
+            self.assertEqual(call("systemctl", "restart", "airsensor") in run.call_args_list, not reboot_required)
+            self.assertEqual(command.call_count, int(not reboot_required))
+            self.assertEqual(progress.call_args,
+                             call("Airsensor installation complete. Please reboot the Pi.", flush=True))
 
     def test_enter_leaves_both_sensors_off(self):
         """Use the shipped defaults when the user accepts both No answers."""
-        prompt, hardware = self.run_wizard(answers=("", ""))
+        prompt, hardware = self._run_wizard(answers=("", ""))
         self.assertEqual(prompt.call_count, 2)
         self.assertTrue(all(question.args[0].endswith("[y/N] ") for question in prompt.call_args_list))
         hardware.assert_called_once_with(False)
@@ -125,7 +129,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_interactive_pms5003_selection_enables_yaml_and_uart(self):
         """Retry invalid input and apply each sensor choice independently."""
-        prompt, hardware = self.run_wizard(answers=("maybe", "YES", "n"))
+        prompt, hardware = self._run_wizard(answers=("maybe", "YES", "n"))
         self.assertIn("disables the serial login console", prompt.call_args_list[0].args[0])
         self.assertEqual(prompt.call_count, 3)
         hardware.assert_called_once_with(True)
@@ -135,7 +139,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_unattended_flags_enable_both_sensors_without_prompting(self):
         """Explicit flags suppress prompts even when a terminal is available."""
-        prompt, hardware = self.run_wizard("--pms5003", "--scd41")
+        prompt, hardware = self._run_wizard("--pms5003", "--scd41")
         prompt.assert_not_called()
         hardware.assert_called_once_with(True)
         config = load_config(self.config)
@@ -144,7 +148,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_scd41_alone_leaves_uart_alone(self):
         """An unattended SCD41 install needs only the usual I2C setup."""
-        prompt, hardware = self.run_wizard("--scd41", interactive=False)
+        prompt, hardware = self._run_wizard("--scd41", interactive=False)
         prompt.assert_not_called()
         hardware.assert_called_once_with(False)
         config = load_config(self.config)
@@ -155,7 +159,7 @@ class InstallerTests(unittest.TestCase):
         """Support both a non-terminal launch and an explicit non-interactive run."""
         for flags, interactive in (((), False), (("--non-interactive",), True)):
             with self.subTest(flags=flags):
-                prompt, hardware = self.run_wizard(*flags, interactive=interactive)
+                prompt, hardware = self._run_wizard(*flags, interactive=interactive)
                 prompt.assert_not_called()
                 hardware.assert_called_once_with(False)
                 self.assertEqual(self.config.read_bytes(), install.DEFAULT_CONFIG.read_bytes())
@@ -165,7 +169,7 @@ class InstallerTests(unittest.TestCase):
         """Skip the wizard for migration and prefer live settings on repeat runs."""
         legacy = b"# legacy settings\r\ngeneral:\r\n  update_interval: 60\r\n"
         self.legacy.write_bytes(legacy)
-        prompt, hardware = self.run_wizard("--pms5003", "--scd41")
+        prompt, hardware = self._run_wizard("--pms5003", "--scd41")
         prompt.assert_not_called()
         hardware.assert_called_once_with(False)
         self.assertEqual(self.config.read_bytes(), legacy)
@@ -173,19 +177,19 @@ class InstallerTests(unittest.TestCase):
 
         edited = b"# settings edited after migration\ngeneral:\n  update_interval: 30\n"
         self.config.write_bytes(edited)
-        prompt, hardware = self.run_wizard("--pms5003", "--scd41")
+        prompt, hardware = self._run_wizard("--pms5003", "--scd41")
         prompt.assert_not_called()
         hardware.assert_called_once_with(False)
         self.assertEqual(self.config.read_bytes(), edited)
 
-        prompt, hardware = self.run_wizard("--pms5003-uart")
+        prompt, hardware = self._run_wizard("--pms5003-uart")
         prompt.assert_not_called()
         hardware.assert_called_once_with(True)
         self.assertEqual(self.config.read_bytes(), edited)
 
     def test_native_packages_use_prebuilt_drivers_on_both_architectures(self):
         """Use the distro image libraries on 32-bit installs and skip apt recommendations."""
-        common = ("python3-venv", "python3-spidev", "fonts-dejavu-core")
+        common = ("python3-venv", "fonts-dejavu-core", "python3-spidev")
         for is_64_bit, packages in ((True, common), (False, common + ("python3-pil", "python3-numpy"))):
             with self.subTest(is_64_bit=is_64_bit):
                 with (patch.object(install, "IS_64_BIT_PYTHON", is_64_bit),
@@ -197,21 +201,39 @@ class InstallerTests(unittest.TestCase):
                     install.prepare_system()
                 run.assert_any_call("apt-get", "install", "-y", "--no-install-recommends", *packages)
 
+    def test_service_account_lookup_is_quiet_and_creates_missing_account(self):
+        """An absent service account is expected during the first install."""
+        for status in (1, 0):
+            with (self.subTest(status=status), patch.object(install, "ROOT", self.directory / "opt"),
+                  patch.object(install, "CONFIG", self.config),
+                  patch.object(install.shutil, "which", return_value=True),
+                  patch.object(install.shutil, "chown", create=True), patch.object(install.subprocess, "run") as lookup,
+                  patch.object(install, "run") as run):
+                lookup.return_value.returncode = status
+                install.prepare_system()
+                lookup.assert_called_once_with(
+                    ["id", "-u", "airsensor"], check=False, stdout=DEVNULL, stderr=DEVNULL,
+                )
+                additions = [command for command in run.call_args_list if command.args[0] == "useradd"]
+                self.assertEqual(additions, [call("useradd", "--system", "--user-group", "--no-create-home",
+                                                  "--shell", "/usr/sbin/nologin", "airsensor")] if status else [])
+
     def test_build_uses_packaged_spi_and_enforces_the_wheel_policy(self):
         """Resolve Airsensor's requirements and run its preflight as the service account."""
         release = self.directory / "candidate"
         release.mkdir()
         with (patch.object(Path, "symlink_to"), patch.object(install.shutil, "chown", create=True),
-              patch.object(install, "run") as run):
+              patch.object(install, "expose_packaged_drivers") as expose, patch.object(install, "run") as run):
             install.build(release, self.config)
         env = release / "venv"
+        expose.assert_called_once_with(env)
         python = env / "bin/python"
         self.assertEqual(run.call_args_list, [
-            call("runuser", "-u", "airsensor", "--", "/usr/bin/python3", "-m", "venv",
-                 "--system-site-packages", env, cwd=release),
+            call("runuser", "-u", "airsensor", "--", "/usr/bin/python3", "-m", "venv", env, cwd=release),
             call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "install", "--no-cache-dir",
                  "--only-binary=:all:", "-r", "requirements.txt", cwd=release),
             call("chown", "-R", "root:root", env),
+            call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "check", cwd=release),
             call("runuser", "-u", "airsensor", "--", python, "check.py", self.config, cwd=release),
         ])
 
@@ -228,6 +250,7 @@ class InstallerTests(unittest.TestCase):
         with (patch.object(install, "ROOT", self.directory), patch.object(install, "CONFIG", self.config),
               patch.object(Path, "symlink_to"), patch.object(install.shutil, "chown", create=True),
               patch.object(install.shutil, "copytree"), patch.object(install.shutil, "copyfile"),
+              patch.object(install, "expose_packaged_drivers"),
               patch.object(install, "run", side_effect=fail_import_check),
               patch.object(install, "configure_hardware") as hardware, patch.object(install, "activate") as activate):
             with self.assertRaises(CalledProcessError):
@@ -263,3 +286,36 @@ class InstallerTests(unittest.TestCase):
         activate.assert_not_called()
         self.assertEqual(list(self.directory.glob("release-*")), [previous])
         self.assertFalse(self.config.exists())
+
+
+class PackagedDriversTests(unittest.TestCase):
+    """Verify which parts of the OS Python installation enter a release."""
+
+    def test_only_selected_os_modules_and_metadata_are_exposed(self):
+        """Leave unrelated OS distributions outside the venv's import path."""
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            env = directory / "venv"
+            version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+            site_packages = env / "lib" / version / "site-packages"
+            site_packages.mkdir(parents=True)
+            os_packages = directory / "dist-packages"
+            spi = os_packages / "spidev.so"
+            metadata = os_packages / "spidev-3.6.egg-info"
+            metadata.mkdir(parents=True)
+            (os_packages / "types_seaborn-0.13.2.dist-info").mkdir()
+            files = "\n".join(map(str, (os_packages, spi, metadata / "PKG-INFO", directory / "README")))
+            with (patch.object(install, "IS_64_BIT_PYTHON", True),
+                  patch.object(install, "OS_DIST_PACKAGES", os_packages),
+                  patch.object(install.subprocess, "check_output", return_value=files) as list_files,
+                  patch.object(Path, "symlink_to", autospec=True) as link):
+                install.expose_packaged_drivers(env)
+
+            drivers = directory / "os-python-packages"
+            list_files.assert_called_once_with(["dpkg-query", "--listfiles", "python3-spidev"], text=True)
+            self.assertEqual(link.call_args_list, [
+                call(drivers / metadata.name, metadata, target_is_directory=True),
+                call(drivers / spi.name, spi, target_is_directory=False),
+            ])
+            path_file = site_packages / "airsensor-os-packages.pth"
+            self.assertEqual(path_file.read_text(encoding="utf-8"), f"{drivers}\n")

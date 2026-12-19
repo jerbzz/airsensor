@@ -139,6 +139,7 @@ safety categories from these cross-sensitive channels.
   - **First-install wizard verified locally.** Both add-ons default to No. Explicit flags support unattended setup, and repeat runs and migrations preserve saved YAML. All 125 unit tests passed. Verify the prompts and UART setup on a fresh card.
   - **Prebuilt dependencies verified locally.** All 126 unit tests passed. Cross-platform resolution found wheels for Python 3.11 and 3.13 on both ARM64 and armhf, with SPI supplied by the OS and Pillow and NumPy also supplied by the OS on armhf. Verify the package installation and driver operation on a fresh Pi image.
   - The fresh Pi install resolved and installed the wheels, then failed when `pip check` reported unrelated OS packages visible through system site-packages. The installer now uses pip's resolver and the Airsensor import and settings preflight. All 132 unit tests passed, including a check that a failed preflight leaves the previous release in place. Retry on the Pi.
+  - **Fresh Pi install and LCD verified.** The installer completed and the LCD displayed after reboot. Pip still reported unrelated OS packages during installation. The installer now exposes only the required OS Python packages and runs dependency checks inside the isolated environment. Verify the install output and repeat run on the Pi.
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
 - **6.5** - clean up documentation - "less is more"
 - **7 — Display improvements**

@@ -55,7 +55,8 @@ If the installer flags an existing SPI0 overlay, review that entry before retryi
 The installer uses Raspberry Pi OS's prebuilt SPI package and requires wheels
 for Python packages installed by pip. On 32-bit images it also uses the OS
 builds of Pillow and NumPy, and uses Raspberry Pi OS's piwheels configuration
-for other 32-bit wheels.
+for other 32-bit wheels. Only the required OS packages are exposed to the
+Airsensor virtual environment.
 
 On a fresh install the installer asks whether to enable a PMS5003 and an SCD41.
 Press Enter to answer No to either question. Choosing the PMS5003 enables the
