@@ -121,9 +121,10 @@ safety categories from these cross-sensitive channels.
 ## Next steps
 
 1. Check rollback and the GitHub archive stamp on the next full install.
-2. Test cold boot and a broker outage on the Pi. Home Assistant recorded an 80-second SCD41 outage and recovery while other sensors continued reporting.
-3. **Display on the Pi** - Holding the LTR559 on `187707a` kept the current screen selected while values refreshed. Check withdrawal, rotation, temperature row, one-second PM age and light response, including during a UART timeout. Confirm MQTT frequency at the broker.
-4. **Phase 2.4c hardware verification** - Verify SCD41 cold boot, service restart, recovery after an interruption and settling against HA history. Check that temperature/humidity remain unavailable while CO2 continues reporting, without a transient stale reading on MQTT reconnect.
+2. Cold boot on `a00c68f` restored the LCD and fresh gas, CO2, light, pressure and PM readings in Home Assistant. During a two-minute Pi Wi-Fi outage, local sensing and LCD rotation continued. Home Assistant held the last readings for about 90 seconds, marked the checked entities unavailable for 35 seconds, then briefly showed the previous values on reconnect. Fresh readings resumed on the next reporting cycle.
+   **Reconnect fix verified on `9d22d01` (2026-12-19).** Home Assistant marked the entities unavailable at 13:03:40 GMT. Gas, CO2, temperature, humidity, light and pressure returned with fresh values at 13:04:50. The PM entities stayed unavailable until a fresh frame at 13:05:30. Home Assistant history showed no return of pre-outage values.
+3. **Display on the Pi** - Proximity control worked after cold boot on `a00c68f`. Check the temperature row, one-second PM age and display responsiveness during a UART timeout. Confirm MQTT frequency at the broker.
+4. **Phase 2.4c hardware verification** - Home Assistant recorded CO2 during settling after cold boot and service restart on `a00c68f`. Temperature and humidity resumed together after the settling window. A previous 80-second SCD41 outage recovered while other sensors continued reporting. Check for transient stale readings on MQTT reconnect during settling.
 5. **Phase 2.4d.2–3** - Verify the native SCD41 and software BME280 offsets on the Pi and compare humidity against both references.
 6. **Phase 2.4e** - Measure gas warm-up and restart repeatability before evaluating relative response. Local tests verify that the LTR559 releases its I2C handle. Check light and proximity recovery on the Pi and compare clean installs before deciding whether to remove `enviroplus`.
 7. **Phase 2.6** - Test normal shutdown and exceptions. Verify resource cleanup and a non-zero exit status for systemd on fatal errors.
