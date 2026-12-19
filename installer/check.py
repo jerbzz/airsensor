@@ -15,7 +15,7 @@ import main  # pylint: disable=import-error
 from settings import ConfigError, load_config  # pylint: disable=import-error
 
 try:
-    config = load_config()
+    config = load_config(sys.argv[1]) if len(sys.argv) > 1 else load_config()
 except ConfigError as error:
     sys.exit(str(error))
 if config['scd41']['enabled']:

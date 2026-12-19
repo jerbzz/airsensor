@@ -49,18 +49,25 @@ bash airsensor-install.sh
 This downloads the latest v2 branch, enables I²C and SPI and starts the service.
 Reboot after the first install to apply the boot settings.
 
-If you use a PMS5003 on the Enviro+ socket and need to set up the GPIO UART,
-run `bash airsensor-install.sh --pms5003-uart` in place of the last command.
-This enables the UART and disables the serial login console. Use SSH or a local
-terminal for this step. Enable `pms5003.enabled` in the settings below, check
-that `pms5003.serialport` points to the header UART, and reboot.
+On a fresh install the installer asks whether to enable a PMS5003 and an SCD41.
+Press Enter to answer No to either question. Choosing the PMS5003 enables the
+GPIO UART and disables the serial login console, so run that setup over SSH
+or from a local terminal.
+
+For unattended installs, use `--pms5003` and `--scd41` to enable either or both
+in the new configuration. Supplying either flag skips the prompts. To keep
+both sensors off without prompting, use `--non-interactive` or run without a
+terminal. For an existing installation,
+`--pms5003-uart` configures just the UART. Enable the sensor separately in YAML
+and check that `pms5003.serialport` points to the header UART.
 
 ### 3. Check settings
 
-The installer keeps `/etc/airsensor/config.yaml`. On first install it copies
-`/opt/airsensor/config/config.yaml` if present, otherwise it uses the
-[minimal default file](config/config.yaml.default). The built-in defaults run
-the Enviro+ sensors and LCD, with MQTT and both add-ons off. See the
+The installer keeps `/etc/airsensor/config.yaml` on repeat runs. It copies
+`/opt/airsensor/config/config.yaml` when migrating a legacy install. For a fresh
+configuration it records any selected sensors, or uses the
+[minimal default file](config/config.yaml.default) when neither is selected.
+The built-in defaults run the Enviro+ sensors and LCD with MQTT off. See the
 [full example](config/config.yaml.example) for every setting and its default value.
 
 ```bash
