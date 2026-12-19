@@ -29,6 +29,7 @@ class SettingsTests(TestCase):
 
         self.assertEqual(config, load_config(template))
         self.assertEqual(config["mqtt"]["base_topic"], "")
+        self.assertEqual(config["pms5003"]["serialport"], "/dev/serial0")
         for section in ("mqtt", "scd41", "pms5003", "logging"):
             self.assertIs(config[section]["enabled"], False)
         self.assertIs(config["display"]["enabled"], True)
@@ -54,6 +55,8 @@ display:
 scd41:
   enabled: true
   temperature_offset: 0
+pms5003:
+  serialport: /dev/ttyS0
 mqtt:
   base_topic: node/readings
   device:
@@ -64,6 +67,7 @@ mqtt:
             "enabled": False, "brightness": 0, "rotation": 0, "screens": [], "cycle_time": 10,
         })
         self.assertEqual(config["scd41"], {"enabled": True, "temperature_offset": 0, "altitude": 0})
+        self.assertEqual(config["pms5003"]["serialport"], "/dev/ttyS0")
         self.assertEqual(config["mqtt"]["base_topic"], "node/readings")
         self.assertEqual(config["mqtt"]["device"]["name"], "Hallway")
         self.assertEqual(config["mqtt"]["device"]["identifier"], "")

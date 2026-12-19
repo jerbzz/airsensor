@@ -254,7 +254,8 @@ class PMS5003Tests(SensorTestCase):
         queue = []
         driver._serial.reset_input_buffer.side_effect = queue.clear
         driver.read.side_effect = lambda: queue.pop() if queue else driver.read.return_value
-        sensor = sensors.PMS5003Sensor({"pm_sleep_enabled": False})
+        sensor = sensors.PMS5003Sensor({"pm_sleep_enabled": False, "serialport": "/dev/ttyAMA0"})
+        self.pm.assert_called_once_with(device="/dev/ttyAMA0")
         self.assertIsNone(sensor.read())
         for second in (30, 40):
             queue.extend([stale] * 39)

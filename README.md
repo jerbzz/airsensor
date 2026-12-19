@@ -70,7 +70,8 @@ in the new configuration. Supplying either flag skips the prompts. To keep
 both sensors off without prompting, use `--non-interactive` or run without a
 terminal. For an existing installation,
 `--pms5003-uart` configures just the UART. Enable the sensor separately in YAML
-and check that `pms5003.serialport` points to the header UART.
+and check that `pms5003.serialport` points to the header UART. The default is
+`/dev/serial0`. An explicitly configured port is used as written.
 
 ### 3. Check settings
 

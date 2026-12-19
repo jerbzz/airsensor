@@ -15,7 +15,7 @@ scd41:
 
 pms5003:
   enabled: false  # Enable if a PMS5003 is connected.
-  serialport: /dev/ttyS0  # Some Pi setups use /dev/ttyAMA0.
+  serialport: /dev/serial0  # Raspberry Pi OS alias for the primary UART.
   pm_sleep_enabled: true
   pm_sleep_duration: 180  # seconds
   pm_warmup_time: 30  # seconds

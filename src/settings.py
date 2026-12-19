@@ -15,7 +15,7 @@ DEFAULTS = {
     "bme280": {"temperature_offset": 9.7},
     "scd41": {"enabled": False, "altitude": 0, "temperature_offset": 6.5},
     "pms5003": {
-        "enabled": False, "serialport": "/dev/ttyS0", "pm_sleep_enabled": True,
+        "enabled": False, "serialport": "/dev/serial0", "pm_sleep_enabled": True,
         "pm_sleep_duration": 180, "pm_warmup_time": 30,
     },
     "display": {

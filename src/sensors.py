@@ -269,7 +269,7 @@ class PMS5003Sensor:
         self.sleep_enabled = config.get("pm_sleep_enabled", True)
         self.warmup_seconds = config.get("pm_warmup_time", 30)
         self.sleep_seconds = config.get("pm_sleep_duration", 180)
-        self.driver = PMS5003(device=config.get("serialport", "/dev/ttyS0"))
+        self.driver = PMS5003(device=config.get("serialport", "/dev/serial0"))
         # pms5003 1.0.1 owns both pins and the UART but has no public sleep or flush methods.
         self.port = self.driver._serial
         self.enable_pin = self.driver._pin_enable

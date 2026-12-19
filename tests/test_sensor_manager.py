@@ -238,7 +238,7 @@ class SensorManagerTests(SensorTestCase):
         self.assertIsNone(manager.read_all()["pms5003"])
         self.clock.monotonic.return_value = 60
         self.assertEqual(manager.read_all()["pms5003"].pm25, 7)
-        self.assertEqual(self.pm.call_args_list, [call(device="/dev/ttyS0")] * 2)
+        self.assertEqual(self.pm.call_args_list, [call(device="/dev/serial0")] * 2)
         self.clock.sleep.assert_not_called()
 
     def test_missing_scd41_at_startup(self):
