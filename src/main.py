@@ -19,10 +19,10 @@ from threading import Event
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
 
-import yaml
 from sensors import SensorManager, SensorReport
 from display import DisplayManager
 from mqtt_manager import MQTTManager
+from settings import ConfigError, DEFAULT_CONFIG_PATH, load_config
 from version import software_version
 
 logger = logging.getLogger(__name__)
@@ -61,8 +61,8 @@ class Airsensor:
     INPUT_INTERVAL = 0.1
     REFRESH_INTERVAL = 1.0
 
-    def __init__(self, config_path: str = "config/config.yaml"):
-        self.config = self._load_config(config_path)
+    def __init__(self, config_path: str = DEFAULT_CONFIG_PATH):
+        self.config = load_config(config_path)
         self.stopping = Event()
 
         # Components
@@ -80,19 +80,6 @@ class Airsensor:
         # Register signal handlers
         signal.signal(signal.SIGINT, self._signal_handler)
         signal.signal(signal.SIGTERM, self._signal_handler)
-
-    def _load_config(self, config_path: str) -> dict:
-        """Load configuration from YAML file"""
-        try:
-            with open(config_path, 'r') as f:
-                config = yaml.safe_load(f)
-            return config
-        except FileNotFoundError:
-            print(f"Error: Config file not found: {config_path}")
-            sys.exit(1)
-        except yaml.YAMLError as e:
-            print(f"Error parsing config file: {e}")
-            sys.exit(1)
 
     def _setup_logging(self):
         """Setup logging configuration"""
@@ -122,19 +109,25 @@ class Airsensor:
         print(f"Starting Airsensor {version}", flush=True)
 
         try:
-            # Initialise display
-            if self.config['display']['enabled']:
+            display_settings = self.config["display"]
+            if display_settings["enabled"]:
                 logger.info("Initialising display...")
-                self.display = DisplayManager(self.config['display'])
+                self.display = DisplayManager(display_settings)
 
             # Initialise sensors
             logger.info("Initialising sensors...")
-            self.sensors = SensorManager(self.config)
+            addons = {name: self.config[name] for name in ("scd41", "pms5003")}
+            self.sensors = SensorManager({
+                **addons,
+                "bme280": self.config["bme280"],
+                "display": {key: display_settings[key] for key in ("enabled", "screens")},
+            })
 
             # Initialise MQTT
             if self.config['mqtt']['enabled']:
                 logger.info("Initialising MQTT...")
-                self.mqtt = MQTTManager(self.config["mqtt"], SensorReport(self.config), version)
+                report_settings = {name: {"enabled": section["enabled"]} for name, section in addons.items()}
+                self.mqtt = MQTTManager(self.config["mqtt"], SensorReport(report_settings), version)
 
             logger.info("Initialisation complete!")
 
@@ -211,7 +204,7 @@ class Airsensor:
             self.mqtt.publish_data(data)
 
         # Optional: Log to file
-        if self.config.get('logging', {}).get('enabled', False):
+        if self.config['logging']['enabled']:
             self._log_data(data)
 
     @staticmethod
@@ -271,8 +264,10 @@ class Airsensor:
 def main():
     """Entry point"""
 
-    # Create and run application
-    app = Airsensor()
+    try:
+        app = Airsensor()
+    except ConfigError as error:
+        sys.exit(str(error))
 
     try:
         app.initialise()

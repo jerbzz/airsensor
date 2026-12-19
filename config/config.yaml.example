@@ -1,0 +1,52 @@
+# Full Airsensor v2 example. Values shown are the fresh-install defaults.
+# Copy the sections you want to customise into /etc/airsensor/config.yaml.
+
+general:
+  log_level: WARNING
+  update_interval: 20  # seconds between reports
+
+bme280:
+  temperature_offset: 9.7  # software offset in °C
+
+scd41:
+  enabled: false  # Enable if an SCD41 is connected.
+  altitude: 0  # whole metres above sea level, 0 to 3000, used before live pressure
+  temperature_offset: 6.5  # native sensor offset in °C
+
+pms5003:
+  enabled: false  # Enable if a PMS5003 is connected.
+  serialport: /dev/ttyS0  # Some Pi setups use /dev/ttyAMA0.
+  pm_sleep_enabled: true
+  pm_sleep_duration: 180  # seconds
+  pm_warmup_time: 30  # seconds
+
+display:
+  enabled: true
+  brightness: 1.0  # 0.0 to 1.0
+  rotation: 270  # 0, 90, 180 or 270 degrees
+  cycle_time: 10  # seconds per screen
+  screens:  # in rotation order, skipping screens whose readings are unavailable
+    - co2
+    - temp
+    - pm
+    - gas
+    - baro
+    - summary
+
+mqtt:
+  enabled: false
+  broker: homeassistant.local
+  port: 1883
+  username: ""
+  password: ""
+  discovery: true
+  discovery_prefix: homeassistant
+  base_topic: airsensor/readings
+  device:
+    name: Air Quality Sensor
+    manufacturer: Pimoroni
+    model: Enviro+  # accepted setting, currently unused by discovery
+    identifier: airsensor_01
+
+logging:
+  enabled: false  # Optional data-file logging is reserved. Journal logging uses general.log_level.

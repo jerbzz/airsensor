@@ -5,10 +5,12 @@ from concurrent.futures import Future
 from contextlib import ExitStack, redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
+from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
 
 from src import mqtt_manager
+from src.settings import DEFAULTS
 from tests.mqtt_support import make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import SensorTestCase, sensors
 
@@ -31,14 +33,14 @@ class ApplicationTests(SensorTestCase):
     def setUp(self):
         super().setUp()
         # main.py imports these modules by their unqualified names and edits sys.path.
-        modules = {"sensors": sensors, "mqtt_manager": mqtt_manager, "display": Mock(), "yaml": Mock()}
+        modules = {"sensors": sensors, "mqtt_manager": mqtt_manager, "display": Mock()}
         with patch.dict(sys.modules, modules), patch.object(sys, "path", sys.path.copy()):
             from src import main
 
         self.main = main
         self.client = mock_client(self)
         self.app = main.Airsensor.__new__(main.Airsensor)
-        self.app.config = {}
+        self.app.config = DEFAULTS.copy()
         self.now = 0
         self.app.update_interval = 20
         self.app.display_cycle_time = 10
@@ -49,13 +51,33 @@ class ApplicationTests(SensorTestCase):
 
     def test_startup_announces_version_at_warning_level(self):
         """The service journal should get one version line even with INFO disabled."""
-        self.app.config = {"display": {"enabled": False}, "mqtt": {"enabled": False}}
+        self.app.config = {**DEFAULTS, "display": {**DEFAULTS["display"], "enabled": False}}
         with (patch.object(self.main, "software_version", return_value="v2.0.0"),
               patch.object(self.main, "SensorManager"),
               self.assertNoLogs(self.main.logger, level="WARNING"),
               redirect_stdout(StringIO()) as output):
             self.app.initialise()
         self.assertEqual(output.getvalue(), "Starting Airsensor v2.0.0\n")
+
+    def test_fresh_install_config_reaches_components(self):
+        """Start with the real v2 template and pass only the sensor settings it needs."""
+        template = Path(__file__).resolve().parents[1] / "config" / "config.yaml.default"
+        with (patch.object(self.main.Airsensor, "_setup_logging"),
+              patch.object(self.main.signal, "signal"),
+              patch.object(self.main, "software_version", return_value="v2.0.0"),
+              patch.object(self.main, "DisplayManager") as display,
+              patch.object(self.main, "SensorManager") as manager,
+              patch.object(self.main, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
+            app = self.main.Airsensor(str(template))
+            app.initialise()
+
+        self.assertEqual(app.update_interval, 20)
+        display.assert_called_once_with(app.config["display"])
+        manager.assert_called_once_with({
+            "scd41": app.config["scd41"], "pms5003": app.config["pms5003"], "bme280": app.config["bme280"],
+            "display": {"enabled": True, "screens": app.config["display"]["screens"]},
+        })
+        mqtt.assert_not_called()
 
     def run_at(self, times):
         """Step the real loop through selected times, allowing a read to stay pending."""
@@ -269,8 +291,7 @@ class ApplicationTests(SensorTestCase):
 
     def test_partial_startup_failure_closes_started_components(self):
         """Failure to start MQTT must close the display and sensors already running."""
-        self.app.config = {"display": {"enabled": True}, "mqtt": {"enabled": True},
-                           "scd41": {"enabled": False}, "pms5003": {"enabled": False}}
+        self.app.config = {**DEFAULTS, "mqtt": {**DEFAULTS["mqtt"], "enabled": True}}
         self.app.mqtt = None
         fatal = RuntimeError("MQTT startup failed")
         with (patch.object(self.main, "DisplayManager") as display,

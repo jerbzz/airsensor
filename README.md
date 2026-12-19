@@ -54,8 +54,10 @@ console if needed. Check the configured port before rebooting.
 ### 3. Check settings
 
 The installer keeps `/etc/airsensor/config.yaml`. On first install it copies
-`/opt/airsensor/config/config.yaml` if present, otherwise it uses
-[the defaults](config/config.yaml.default). MQTT and both add-ons default to off.
+`/opt/airsensor/config/config.yaml` if present, otherwise it uses the
+[minimal default file](config/config.yaml.default). The built-in defaults run
+the Enviro+ sensors and LCD, with MQTT and both add-ons off. See the
+[full example](config/config.yaml.example) for every setting and its default value.
 
 ```bash
 sudoedit /etc/airsensor/config.yaml
@@ -73,7 +75,7 @@ Home Assistant requires an MQTT broker and its MQTT integration.
 ```yaml
 scd41:
   enabled: true
-  altitude: 0  # Metres above sea level (used before live pressure is available)
+  altitude: 0  # Whole metres above sea level, from 0 to 3000
   temperature_offset: 6.5  # Native sensor offset in °C
 ```
 
@@ -385,8 +387,8 @@ display:
 
 ## Unit tests
 
-Run from the repository root with Python 3.13 and the Paho MQTT version in
-`requirements.txt`. The MQTT tests use a mock client and need no Pi or broker.
+Run from the repository root with Python 3.13 and the PyYAML and Paho MQTT
+versions in `requirements.txt`. The tests need no Pi or broker.
 
 ```bash
 python -m unittest discover -s tests -v
