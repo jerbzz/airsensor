@@ -46,8 +46,16 @@ curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/v2/install.sh -o a
 bash airsensor-install.sh
 ```
 
-This downloads the latest v2 branch, enables I²C and SPI and starts the service.
-Reboot after the first install to apply the boot settings.
+This downloads the latest v2 branch and enables I²C and SPI. It configures
+SPI0 with `no_miso` so the Enviro+ LCD can use GPIO9. If that overlay was just
+added or GPIO9 is still assigned to SPI0 MISO, the installer enables Airsensor
+to start on the next boot. Reboot after the first install to apply the boot settings.
+If the installer flags an existing SPI0 overlay, review that entry before retrying.
+
+The installer uses Raspberry Pi OS's prebuilt SPI package and requires wheels
+for Python packages installed by pip. On 32-bit images it also uses the OS
+builds of Pillow and NumPy, and uses Raspberry Pi OS's piwheels configuration
+for other 32-bit wheels.
 
 On a fresh install the installer asks whether to enable a PMS5003 and an SCD41.
 Press Enter to answer No to either question. Choosing the PMS5003 enables the
@@ -261,7 +269,8 @@ entities:
 ### Sensors Not Detected
 
 ```bash
-# Check I2C devices
+# Install the optional diagnostic tools and check I2C devices
+sudo apt-get install --no-install-recommends i2c-tools
 i2cdetect -y 1
 
 # Should show:

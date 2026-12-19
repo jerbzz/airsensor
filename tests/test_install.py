@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import ANY, call, patch
 
 import install
 from src.settings import load_config
@@ -38,15 +38,17 @@ class InstallerTests(unittest.TestCase):
               patch.object(install.os, "geteuid", return_value=0, create=True), patch.object(install.os, "umask"),
               patch.object(install.shutil, "chown", create=True), patch.object(install, "prepare_system"),
               patch.object(install, "run", side_effect=copy_settings), patch.object(install, "build"),
-              patch.object(install, "configure_hardware") as hardware, patch.object(install, "activate") as activate):
+              patch.object(install, "configure_hardware", return_value=False) as hardware,
+              patch.object(install, "activate") as activate):
             install.main()
-        activate.assert_called_once()
+        activate.assert_called_once_with(ANY, False)
         return prompt, hardware
 
     def test_default_hardware_setup_enables_only_i2c_and_spi(self):
         """A normal install leaves UART setup to the existing system configuration."""
-        with patch.object(install, "run") as run:
-            install.configure_hardware(False)
+        with patch.object(install, "run") as run, patch.object(install, "configure_spi", return_value=True) as spi:
+            self.assertTrue(install.configure_hardware(False))
+        spi.assert_called_once_with()
         self.assertEqual(run.call_args_list, [
             call("raspi-config", "nonint", "do_i2c", "0"),
             call("raspi-config", "nonint", "do_spi", "0"),
@@ -54,7 +56,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_uart_is_configured_only_with_explicit_opt_in(self):
         """Use native commands to assign the GPIO UART to the PMS5003."""
-        with patch.object(install, "run") as run:
+        with patch.object(install, "run") as run, patch.object(install, "configure_spi", return_value=False):
             install.configure_hardware(True)
         self.assertEqual(run.call_args_list, [
             call("raspi-config", "nonint", "do_i2c", "0"),
@@ -62,6 +64,55 @@ class InstallerTests(unittest.TestCase):
             call("raspi-config", "nonint", "do_serial_cons", "1"),
             call("raspi-config", "nonint", "do_serial_hw", "0"),
         ])
+
+    def test_spi_overlay_goes_in_an_all_section(self):
+        """Apply the LCD setup outside model filters and preserve existing boot bytes."""
+        before = "# Pi boot options\r\ndtparam=spi=on\r\n[pi5]\r\ndtoverlay=vc4-kms-v3d"
+        after = install.spi_boot_settings(before)
+        self.assertEqual(after, before + "\r\n[all]\r\ndtoverlay=spi0-2cs,no_miso\r\n")
+        self.assertEqual(install.spi_boot_settings(after), after)
+
+    def test_spi_overlay_already_configured_is_left_alone(self):
+        """Keep the existing overlay, chip-select settings, and comment."""
+        before = "[all]\ndtoverlay=spi0-2cs,cs1_pin=7,no_miso  # Keep CE1\n[pi5]\n"
+        self.assertEqual(install.spi_boot_settings(before), before)
+
+    def test_spi_overlay_flags_conflicting_settings(self):
+        """Treat a different or scoped overlay as a conflict before appending."""
+        configured = "dtoverlay=spi0-2cs,no_miso\n"
+        for config in ("dtoverlay=spi0-1cs\n", "dtoverlay=spi0-2cs\n", "dtoverlay=spi0-2cs,no_miso=off\n",
+                       "[pi0]\n" + configured, configured + "device_tree_overlay=spi0-1cs\n"):
+            with self.subTest(config=config), self.assertRaisesRegex(ValueError, "manual review.*GPIO9"):
+                install.spi_boot_settings(config)
+
+    def test_spi_repeated_install_detects_a_pending_reboot(self):
+        """Keep a single overlay and wait for boot to release the active MISO pin."""
+        boot = self.directory / "config.txt"
+        boot.write_bytes(b"dtparam=spi=on\n[all]\n")
+        with (patch.object(install, "BOOT_CONFIGS", (self.directory / "missing", boot)),
+              patch.object(install.shutil, "which", return_value="/usr/bin/pinctrl"),
+              patch.object(install.subprocess, "run") as command):
+            self.assertTrue(install.configure_spi())
+            command.assert_not_called()
+            configured = boot.read_bytes()
+            self.assertIn(b"[all]\ndtoverlay=spi0-2cs,no_miso\n", configured)
+            command.return_value.stdout = "9: a0 -- | lo // GPIO9 = SPI0_MISO"
+            self.assertTrue(install.configure_spi())
+            command.return_value.stdout = "9: op -- | lo // GPIO9 = output"
+            self.assertFalse(install.configure_spi())
+        self.assertEqual(boot.read_bytes(), configured)
+
+    def test_activation_enables_service_without_restart_when_overlay_needs_reboot(self):
+        """Avoid starting the LCD driver while SPI0 may still claim GPIO9."""
+        release = self.directory / "candidate"
+        with (patch.object(install, "UNIT", self.directory / "airsensor.service"),
+              patch.object(install, "CURRENT", self.directory / "current"),
+              patch.object(Path, "symlink_to"), patch.object(Path, "replace"),
+              patch.object(install, "run") as run, patch.object(install.subprocess, "run") as command):
+            install.activate(release, reboot_required=True)
+        run.assert_any_call("systemctl", "enable", "airsensor")
+        self.assertNotIn(call("systemctl", "restart", "airsensor"), run.call_args_list)
+        command.assert_not_called()
 
     def test_enter_leaves_both_sensors_off(self):
         """Use the shipped defaults when the user accepts both No answers."""
@@ -131,16 +182,33 @@ class InstallerTests(unittest.TestCase):
         hardware.assert_called_once_with(True)
         self.assertEqual(self.config.read_bytes(), edited)
 
-    def test_build_uses_service_account_and_no_pip_cache(self):
-        """Stage dependencies without relying on a service account home directory."""
+    def test_native_packages_use_prebuilt_drivers_on_both_architectures(self):
+        """Use the distro image libraries on 32-bit installs and skip apt recommendations."""
+        common = ("python3-venv", "python3-spidev", "fonts-dejavu-core")
+        for is_64_bit, packages in ((True, common), (False, common + ("python3-pil", "python3-numpy"))):
+            with self.subTest(is_64_bit=is_64_bit):
+                with (patch.object(install, "IS_64_BIT_PYTHON", is_64_bit),
+                      patch.object(install, "ROOT", self.directory / "opt"),
+                      patch.object(install, "CONFIG", self.config),
+                      patch.object(install.shutil, "which", return_value=True),
+                      patch.object(install.shutil, "chown", create=True), patch.object(install.subprocess, "run"),
+                      patch.object(install, "run") as run):
+                    install.prepare_system()
+                run.assert_any_call("apt-get", "install", "-y", "--no-install-recommends", *packages)
+
+    def test_build_uses_packaged_spi_and_enforces_the_wheel_policy(self):
+        """Create and validate the environment as the service account without a pip cache."""
         release = self.directory / "candidate"
         release.mkdir()
         with (patch.object(Path, "symlink_to"), patch.object(install.shutil, "chown", create=True),
               patch.object(install, "run") as run):
             install.build(release, self.config)
-        python = release / "venv/bin/python"
+        env = release / "venv"
+        python = env / "bin/python"
+        run.assert_any_call("runuser", "-u", "airsensor", "--", "/usr/bin/python3", "-m", "venv",
+                            "--system-site-packages", env, cwd=release)
         run.assert_any_call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "install", "--no-cache-dir",
-                            "-r", "requirements.txt", cwd=release)
+                            "--only-binary=:all:", "-r", "requirements.txt", cwd=release)
         run.assert_any_call("runuser", "-u", "airsensor", "--", python, "check.py", self.config, cwd=release)
 
     def test_unsupported_host_stops_before_system_preparation(self):

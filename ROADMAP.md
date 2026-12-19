@@ -100,11 +100,10 @@ The channels were still drifting during the comparison windows. A separate
 voltage replay on the Pi matched all 30 resistances exactly across 10 samples.
 This verifies channel mapping and resistance conversion for the captured inputs.
 
-Keep `enviroplus` installed for now. Its metadata also pulls in the ADS1015, GPIO,
-LTR559, BME280, PMS5003 and ST7735 drivers; it adds unused fonts, audio and time/solar
-libraries. After a Pi comparison, declare the actual direct dependencies explicitly
-and compare clean installs before removing the umbrella package and unused system
-packages. Verify the heater's thermal effect on the temperature offsets.
+The Phase 5 installer declares the drivers directly so it can drop the
+`enviroplus` bundle and its unused font, audio and time/solar libraries. Verify
+the direct dependency set on a clean install and measure the heater's thermal
+effect on the temperature offsets.
 
 ## Phase 2.4e.2 - relative gas response (proposed)
 
@@ -126,20 +125,22 @@ safety categories from these cross-sensitive channels.
 3. **Display on the Pi** - Proximity control worked after cold boot on `a00c68f`. Check the temperature row, one-second PM age and display responsiveness during a UART timeout. Confirm MQTT frequency at the broker.
 4. **Phase 2.4c hardware verification** - Home Assistant recorded CO2 during settling after cold boot and service restart on `a00c68f`. Temperature and humidity resumed together after the settling window. A previous 80-second SCD41 outage recovered while other sensors continued reporting. Check for transient stale readings on MQTT reconnect during settling.
 5. **Phase 2.4d.2–3** - Verify the native SCD41 and software BME280 offsets on the Pi and compare humidity against both references.
-6. **Phase 2.4e** - Measure gas warm-up and restart repeatability before evaluating relative response. Local tests verify that the LTR559 releases its I2C handle. Check light and proximity recovery on the Pi and compare clean installs before deciding whether to remove `enviroplus`.
+6. **Phase 2.4e** - Measure gas warm-up and restart repeatability before evaluating relative response. Local tests verify that the LTR559 releases its I2C handle. Check light and proximity recovery on the Pi and verify the direct driver dependencies on a clean install.
 7. **Phase 2.6 — verified on the Pi at `798f230` (2026-12-19).** A normal service stop returned status 0 and left the gas heater GPIO low. With a controlled pause in a PMS5003 read, SIGTERM waited for the read to return before closing the sensors and turning off the LCD. systemd completed the stop in 17.4 seconds. A deliberate application exception in a temporary unit preserved the original traceback, exited with status 1, and triggered one automatic restart. Home Assistant received fresh measurements after that restart and again after the regular service was restored.
 
 ## Later phases
 
 - **3** - Review package layout, shared readings and configuration handling across the application. The app and installer share a dictionary-based YAML loader. Local tests cover the shipped defaults, partial v2 files, invalid settings and application startup with mocked hardware. **Existing Pi installation verified on `e66e556` (2026-12-19).** After restart, the development checkout accepted the existing settings, connected to the MQTT broker and logged fresh Enviro+, SCD41 and PMS5003 readings. The LCD was visually confirmed working. The fresh SD-card install is planned for Phase 5.
 - **4 — verified on the Pi at `87934d8` (2026-12-19).** Home Assistant registered all 13 entities from one retained device discovery message, with BME280 comparisons in Diagnostics. With `device.identifier: airsensor` and the base topic omitted, discovery and live readings used `airsensor/readings`. After an Airsensor service restart, fresh state preceded device availability at 17:28:06 GMT. PM returned at 17:28:46, and SCD41 temperature and humidity at 17:31:06. A separate Pi check with MQTT networking mocked verified board serial lookup and an explicit base topic override. All 114 unit tests and GitHub Actions lint passed. The new discovery format creates new Home Assistant entities.
-- **4.5** - improve the appearance of the display screen images.
 - **5** - Test fresh installs, repeat runs and upgrades on the Pi Zero 2 W. Check hardware detection, prompts, UART setup, pip cache permissions and preservation of settings and previous installs.
   - Test a completely clean installation on the latest Raspberry Pi OS, starting from a freshly imaged SD card. Verify that the installer configures GPIO, SPI and UART correctly, installs all dependencies and starts Airsensor successfully after a cold boot, without manual workarounds.
-  - Cold-boot the fresh card with the installer’s standard SPI setup. If the LCD fails because SPI0 claims GPIO9, compare with `dtoverlay=spi0-2cs,no_miso` on the same card. This overlay resolved the cold-boot failure on kernel `6.18.65+rpt-rpi-v8` after upgrading from 6.12.47.
+  - The fresh card failed to start the LCD on kernel `6.18.65+rpt-rpi-v8`. `pinctrl` confirmed that standard SPI setup assigned GPIO9 to SPI0 MISO. The installer now appends `dtoverlay=spi0-2cs,no_miso` under `[all]` when needed and defers the Airsensor restart when GPIO9 needs a reboot. All 131 unit tests passed, including the overlay and repeat-run checks. Verify installer-driven setup and a repeat run on the Pi.
   - **Verified locally.** All 120 unit tests passed. Installer tests cover opt-in PMS5003 UART setup, pip with its cache disabled, settings migration and preservation, and keeping the previous release when a candidate fails. Still to verify on the Pi Zero 2 W are dependency installation, the LCD and sensors after cold boot, fresh PMS5003 frames, a repeat run and an upgrade.
   - **First-install wizard verified locally.** Both add-ons default to No. Explicit flags support unattended setup, and repeat runs and migrations preserve saved YAML. All 125 unit tests passed. Verify the prompts and UART setup on a fresh card.
+  - **Prebuilt dependencies verified locally.** All 126 unit tests passed. Cross-platform resolution found wheels for Python 3.11 and 3.13 on both ARM64 and armhf, with SPI supplied by the OS and Pillow and NumPy also supplied by the OS on armhf. Verify the package installation and driver operation on a fresh Pi image.
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
 - **6.5** - clean up documentation - "less is more"
-- **7** - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
+- **7 — Display improvements**
+  - Improve the appearance of the LCD screens.
+  - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.

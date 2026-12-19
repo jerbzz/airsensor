@@ -15,6 +15,9 @@ LEGACY = Path("/opt/airsensor/config/config.yaml")
 UNIT = Path("/etc/systemd/system/airsensor.service")
 MODEL = Path("/proc/device-tree/model")
 DEFAULT_CONFIG = Path("config/config.yaml.default")
+BOOT_CONFIGS = (Path("/boot/firmware/config.txt"), Path("/boot/config.txt"))
+# A 32-bit Python can run on a 64-bit kernel.
+IS_64_BIT_PYTHON = sys.maxsize > 2**32
 
 
 def run(*args, cwd=None):
@@ -27,8 +30,11 @@ def prepare_system():
     if not shutil.which("raspi-config"):
         raise SystemExit("Raspberry Pi OS with raspi-config is required.")
     run("apt-get", "update")
-    run("apt-get", "install", "-y", "python3-venv", "python3-dev", "build-essential",
-        "fonts-dejavu-core", "libportaudio2", "libjpeg-dev", "zlib1g-dev", "i2c-tools")
+    packages = ["python3-venv", "python3-spidev", "fonts-dejavu-core"]
+    if not IS_64_BIT_PYTHON:
+        # Use the OS builds and their shared-library dependencies on 32-bit images.
+        packages.extend(["python3-pil", "python3-numpy"])
+    run("apt-get", "install", "-y", "--no-install-recommends", *packages)
     account = subprocess.run(["id", "-u", "airsensor"], check=False, stdout=subprocess.DEVNULL)
     if account.returncode:
         run("useradd", "--system", "--user-group", "--no-create-home",
@@ -91,23 +97,79 @@ def build(release, config_path):
         run("runuser", "-u", "airsensor", "--", *args, cwd=release)
 
     python = env / "bin/python"
-    as_sensor("/usr/bin/python3", "-m", "venv", env)
-    as_sensor(python, "-m", "pip", "install", "--no-cache-dir", "-r", "requirements.txt")
+    # Debian supplies the compiled spidev module for the Pi's system Python.
+    as_sensor("/usr/bin/python3", "-m", "venv", "--system-site-packages", env)
+    as_sensor(python, "-m", "pip", "install", "--no-cache-dir", "--only-binary=:all:", "-r", "requirements.txt")
     run("chown", "-R", "root:root", env)
     as_sensor(python, "-m", "pip", "check")
     as_sensor(python, "check.py", config_path)
 
 
+def spi_boot_settings(text):
+    """Append the LCD overlay under [all] unless SPI0 already has an overlay."""
+    section = None
+    configured = False
+    for line in text.splitlines():
+        directive = line.partition("#")[0].strip()
+        if directive.startswith("["):
+            section = directive
+        key, _, value = directive.partition("=")
+        if key.strip() not in ("dtoverlay", "device_tree_overlay"):
+            continue
+        overlay, *options = (part.strip() for part in value.split(","))
+        if not overlay.startswith("spi0-"):
+            continue
+        miso = [option for option in options if option.partition("=")[0].strip() == "no_miso"]
+        if (configured or section not in (None, "[all]") or overlay not in ("spi0-2cs", "spi0-cs")
+                or miso not in (["no_miso"], ["no_miso=on"])):
+            raise ValueError(f"existing {overlay} overlay needs manual review to free GPIO9 and retain CE1")
+        configured = True
+
+    if configured:
+        return text
+    newline = "\r\n" if "\r\n" in text else "\n"
+    separator = newline if text and not text.endswith(("\r", "\n")) else ""
+    all_header = "" if section == "[all]" else f"[all]{newline}"
+    return f"{text}{separator}{all_header}dtoverlay=spi0-2cs,no_miso{newline}"
+
+
+def configure_spi():
+    """Apply the overlay once and report if a reboot is needed to free GPIO9."""
+    boot_config = next((path.resolve() for path in BOOT_CONFIGS if path.is_file()), None)
+    if boot_config is None:
+        raise SystemExit("Could not find the Raspberry Pi boot config.txt to free GPIO9.")
+    current = boot_config.read_bytes().decode("utf-8")
+    try:
+        updated = spi_boot_settings(current)
+    except ValueError as error:
+        raise SystemExit(f"{boot_config}: {error}.") from None
+    if updated != current:
+        with tempfile.TemporaryDirectory(dir=boot_config.parent) as directory:
+            staged = Path(directory) / boot_config.name
+            staged.write_bytes(updated.encode("utf-8"))
+            shutil.copymode(boot_config, staged)
+            staged.replace(boot_config)
+        print(f"Configured SPI0 without MISO in {boot_config}.", flush=True)
+        return True
+
+    pinctrl = shutil.which("pinctrl")
+    if pinctrl:
+        pin = subprocess.run([pinctrl, "get", "9"], capture_output=True, text=True, check=False)
+        return "SPI0_MISO" in pin.stdout
+    return False
+
+
 def configure_hardware(pms5003_uart):
-    """Enable the Enviro+ interfaces and optionally assign the UART to the PMS5003."""
+    """Enable the Enviro+ interfaces and report if GPIO9 still needs a reboot."""
     for interface in ("i2c", "spi"):
         run("raspi-config", "nonint", f"do_{interface}", "0")
     if pms5003_uart:
         run("raspi-config", "nonint", "do_serial_cons", "1")
         run("raspi-config", "nonint", "do_serial_hw", "0")
+    return configure_spi()
 
 
-def activate(release):
+def activate(release, reboot_required=False):
     """Keep the original service file for recovery."""
     if UNIT.exists() and not CURRENT.exists():
         backup = ROOT / "original.service"
@@ -119,6 +181,9 @@ def activate(release):
     run("install", "-m", "644", "airsensor.service", UNIT)
     run("systemctl", "daemon-reload")
     run("systemctl", "enable", "airsensor")
+    if reboot_required:
+        print("Reboot to apply the SPI0 overlay and start Airsensor with GPIO9 available for the LCD.")
+        return
     subprocess.run(["systemctl", "reset-failed", "airsensor"], check=False)
     run("systemctl", "restart", "airsensor")
     print("Start requested. Check sudo journalctl -u airsensor -f")
@@ -130,7 +195,7 @@ def install_release(pms5003_uart, staged_config=None):
     release = Path(tempfile.mkdtemp(prefix="release-", dir=ROOT))
     try:
         build(release, staged_config or CONFIG)
-        configure_hardware(pms5003_uart)
+        reboot_required = configure_hardware(pms5003_uart)
         if staged_config is not None:
             # A hard link publishes the completed file and fails if settings already exist.
             CONFIG.hardlink_to(staged_config)
@@ -138,7 +203,7 @@ def install_release(pms5003_uart, staged_config=None):
     except BaseException:
         shutil.rmtree(release)
         raise
-    activate(release)
+    activate(release, reboot_required)
 
 
 def main():
