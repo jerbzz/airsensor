@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CalledProcessError
 from unittest.mock import ANY, call, patch
 
 import install
@@ -197,7 +198,7 @@ class InstallerTests(unittest.TestCase):
                 run.assert_any_call("apt-get", "install", "-y", "--no-install-recommends", *packages)
 
     def test_build_uses_packaged_spi_and_enforces_the_wheel_policy(self):
-        """Create and validate the environment as the service account without a pip cache."""
+        """Resolve Airsensor's requirements and run its preflight as the service account."""
         release = self.directory / "candidate"
         release.mkdir()
         with (patch.object(Path, "symlink_to"), patch.object(install.shutil, "chown", create=True),
@@ -205,11 +206,35 @@ class InstallerTests(unittest.TestCase):
             install.build(release, self.config)
         env = release / "venv"
         python = env / "bin/python"
-        run.assert_any_call("runuser", "-u", "airsensor", "--", "/usr/bin/python3", "-m", "venv",
-                            "--system-site-packages", env, cwd=release)
-        run.assert_any_call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "install", "--no-cache-dir",
-                            "--only-binary=:all:", "-r", "requirements.txt", cwd=release)
-        run.assert_any_call("runuser", "-u", "airsensor", "--", python, "check.py", self.config, cwd=release)
+        self.assertEqual(run.call_args_list, [
+            call("runuser", "-u", "airsensor", "--", "/usr/bin/python3", "-m", "venv",
+                 "--system-site-packages", env, cwd=release),
+            call("runuser", "-u", "airsensor", "--", python, "-m", "pip", "install", "--no-cache-dir",
+                 "--only-binary=:all:", "-r", "requirements.txt", cwd=release),
+            call("chown", "-R", "root:root", env),
+            call("runuser", "-u", "airsensor", "--", python, "check.py", self.config, cwd=release),
+        ])
+
+    def test_failed_airsensor_preflight_keeps_previous_release(self):
+        """A missing driver still stops the install before hardware setup or activation."""
+        previous = self.directory / "release-previous"
+        previous.mkdir()
+
+        def fail_import_check(*args, cwd=None):
+            if "check.py" in args:
+                self.assertEqual(cwd.parent, self.directory)
+                raise CalledProcessError(1, args)
+
+        with (patch.object(install, "ROOT", self.directory), patch.object(install, "CONFIG", self.config),
+              patch.object(Path, "symlink_to"), patch.object(install.shutil, "chown", create=True),
+              patch.object(install.shutil, "copytree"), patch.object(install.shutil, "copyfile"),
+              patch.object(install, "run", side_effect=fail_import_check),
+              patch.object(install, "configure_hardware") as hardware, patch.object(install, "activate") as activate):
+            with self.assertRaises(CalledProcessError):
+                install.install_release(False)
+        hardware.assert_not_called()
+        activate.assert_not_called()
+        self.assertEqual(list(self.directory.glob("release-*")), [previous])
 
     def test_unsupported_host_stops_before_system_preparation(self):
         """Reject a non-Pi model before performing any system work."""

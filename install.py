@@ -101,7 +101,7 @@ def build(release, config_path):
     as_sensor("/usr/bin/python3", "-m", "venv", "--system-site-packages", env)
     as_sensor(python, "-m", "pip", "install", "--no-cache-dir", "--only-binary=:all:", "-r", "requirements.txt")
     run("chown", "-R", "root:root", env)
-    as_sensor(python, "-m", "pip", "check")
+    # Check Airsensor's imports instead of auditing the inherited OS packages.
     as_sensor(python, "check.py", config_path)
 
 
