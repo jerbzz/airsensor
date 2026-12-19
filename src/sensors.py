@@ -187,7 +187,7 @@ class SCD41Sensor:
     def __init__(self, config: dict[str, Any]):
         from scd4x import SCD4X
 
-        temperature_offset = config.get("temperature_offset", 6.5)
+        temperature_offset = config["temperature_offset"]
         self.latest = None
         self.valid_until = 0
         self.last_pressure = None
@@ -196,7 +196,7 @@ class SCD41Sensor:
             # The pinned driver does not wait for these compensation commands to finish.
             self.sensor.set_temperature_offset(temperature_offset)
             time.sleep(0.001)
-            self.sensor.set_altitude(config.get("altitude", 0))
+            self.sensor.set_altitude(config["altitude"])
             time.sleep(0.001)
             self._log_asc()
             self.sensor.start_periodic_measurement()
@@ -261,10 +261,10 @@ class PMS5003Sensor:
     def __init__(self, config: dict[str, Any]):
         from pms5003 import PMS5003
 
-        self.sleep_enabled = config.get("pm_sleep_enabled", True)
-        self.warmup_seconds = config.get("pm_warmup_time", 30)
-        self.sleep_seconds = config.get("pm_sleep_duration", 180)
-        self.driver = PMS5003(device=config.get("serialport", "/dev/serial0"))
+        self.sleep_enabled = config["pm_sleep_enabled"]
+        self.warmup_seconds = config["pm_warmup_time"]
+        self.sleep_seconds = config["pm_sleep_duration"]
+        self.driver = PMS5003(device=config["serialport"])
         # pms5003 1.0.1 owns both pins and the UART but has no public sleep or flush methods.
         self.port = self.driver._serial
         self.enable_pin = self.driver._pin_enable
@@ -439,14 +439,14 @@ class SensorManager:
     """Manages all sensors"""
 
     def __init__(self, config: dict[str, Any]):
-        scd = config.get("scd41", {})
-        pm = config.get("pms5003", {})
-        bme_offset = config.get("bme280", {}).get("temperature_offset", 9.7)
+        scd = config["scd41"]
+        pm = config["pms5003"]
+        bme_offset = config["bme280"]["temperature_offset"]
         self.scd41 = None
         self.pms5003 = None
-        if scd.get("enabled", True):
+        if scd["enabled"]:
             self.scd41 = ManagedSensor("SCD41", partial(SCD41Sensor, scd))
-        if pm.get("enabled", True):
+        if pm["enabled"]:
             self.pms5003 = ManagedSensor("PMS5003", partial(PMS5003Sensor, pm))
 
         board = [
@@ -454,10 +454,10 @@ class SensorManager:
             ManagedSensor("MICS6814", MICS6814Sensor),
         ]
         light = ManagedSensor("LTR559", LTR559Sensor)
-        display = config.get("display", {})
+        display = config["display"]
         self.inputs = None
         self.latest_inputs = None
-        if display.get("enabled") and len(display.get("screens") or []) > 1:
+        if display["enabled"] and len(display["screens"]) > 1:
             self.inputs = EnviroSensor(light)
         else:
             board.append(light)

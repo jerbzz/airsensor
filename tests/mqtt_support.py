@@ -1,5 +1,6 @@
 """Shared MQTT setup and message capture for tests."""
 
+from copy import deepcopy
 from unittest.mock import patch
 
 from paho.mqtt.client import MQTT_ERR_SUCCESS
@@ -8,6 +9,7 @@ from paho.mqtt.reasoncodes import ReasonCode
 
 from src.mqtt_manager import MQTTManager
 from src.sensors import SensorReport
+from src.settings import DEFAULTS
 
 BASE_TOPIC = "test/airsensor"
 
@@ -23,8 +25,10 @@ def mock_client(test):
 def make_mqtt(scd=True, pm=True, version="v2-dev (abc1234)", **settings):
     """Build a real manager with the selected add-ons."""
     report = SensorReport({"scd41": {"enabled": scd}, "pms5003": {"enabled": pm}})
-    defaults = {"base_topic": BASE_TOPIC, "device": {"identifier": "airsensor_01"}}
-    return MQTTManager(defaults | settings, report, version)
+    config = deepcopy(DEFAULTS["mqtt"])
+    config["base_topic"] = BASE_TOPIC
+    config["device"].update(settings.pop("device", {"identifier": "airsensor_01"}))
+    return MQTTManager(config | settings, report, version)
 
 
 def connect_client(client, failed=False):

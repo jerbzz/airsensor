@@ -164,12 +164,16 @@ Pi checks remain pending for 5.5j.
 
 ### 5.5b — Define configuration defaults once
 
-- [ ] Use `settings.DEFAULTS` and `load_config()` as the authority for omitted
-  settings. Replace component fallbacks for guaranteed keys with direct access.
-  Start with conflicting sensor enable flags, LCD rotation and MQTT manufacturer.
-- [ ] Build test fixtures from independent copies of the validated defaults.
-- **Verify** the fresh template, full example and partial YAML reach components
-  with the same values. Preserve explicit false, zero and empty lists.
+- [x] Sensors, LCD and MQTT now use the settings supplied by `load_config()`.
+  Only `settings.DEFAULTS` defines what omitted YAML keys mean.
+- [x] Test fixtures copy the defaults and explicitly enable the devices they use.
+
+**Verified locally.** All 139 tests passed. A separate startup check with
+simulated hardware exercised the fresh template, full example and partial YAML.
+It confirmed both add-ons stayed off, the LCD used 270° by default, explicit
+zeros and an empty screen list survived, and MQTT inherited Pimoroni as the
+manufacturer. Local Pylint scored 9.39/10 with Pi driver imports unresolved
+on Windows. Physical checks remain pending for 5.5j.
 
 ### 5.5c — Simplify LCD rendering
 

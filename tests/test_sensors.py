@@ -107,7 +107,7 @@ class SensorTests(SensorTestCase):
 
     def test_scd41_applies_native_offset_before_starting(self):
         """Set the native temperature offset and altitude before sampling."""
-        sensors.SCD41Sensor({"altitude": 123})
+        sensors.SCD41Sensor(self.config["scd41"] | {"altitude": 123})
         driver = self.scd.return_value
         self.assertEqual(driver.method_calls, [
             call.set_temperature_offset(6.5),
@@ -123,7 +123,7 @@ class SensorTests(SensorTestCase):
             with self.subTest(enabled=enabled):
                 driver.get_automatic_self_calibration_enabled.return_value = enabled
                 with self.assertLogs("src.sensors", level="INFO") as logs:
-                    sensors.SCD41Sensor({})
+                    sensors.SCD41Sensor(self.config["scd41"])
                 self.assertIn(f"(ASC): {status}", logs.output[-1])
         driver.set_automatic_self_calibration_enabled.assert_not_called()
         driver.persist_settings.assert_not_called()
@@ -133,7 +133,7 @@ class SensorTests(SensorTestCase):
         driver.get_automatic_self_calibration_enabled.side_effect = ValueError("Invalid CRC")
         driver.measure.return_value = (701, 23.5, 48, 987)
         with self.assertLogs("src.sensors", level="WARNING") as logs:
-            sensor = sensors.SCD41Sensor({})
+            sensor = sensors.SCD41Sensor(self.config["scd41"])
         self.assertIn("(ASC): Invalid CRC", logs.output[0])
         self.clock.monotonic.return_value = 180
         self.assertEqual(sensor.read().temperature, 23.5)
@@ -225,7 +225,7 @@ class SensorTests(SensorTestCase):
 
     def test_scd41_watchdog_is_renewed_by_fresh_measurements(self):
         """Expire the cache and use the watchdog's configured duration in the error."""
-        sensor = sensors.SCD41Sensor({})
+        sensor = sensors.SCD41Sensor(self.config["scd41"])
         driver = self.scd.return_value
         sensor.MEASUREMENT_TIMEOUT_SECONDS = 23
         driver.measure.return_value = (701, 23.5, 48, 987)
@@ -254,7 +254,8 @@ class PMS5003Tests(SensorTestCase):
         queue = []
         driver._serial.reset_input_buffer.side_effect = queue.clear
         driver.read.side_effect = lambda: queue.pop() if queue else driver.read.return_value
-        sensor = sensors.PMS5003Sensor({"pm_sleep_enabled": False, "serialport": "/dev/ttyAMA0"})
+        self.config["pms5003"].update(pm_sleep_enabled=False, serialport="/dev/ttyAMA0")
+        sensor = sensors.PMS5003Sensor(self.config["pms5003"])
         self.pm.assert_called_once_with(device="/dev/ttyAMA0")
         self.assertIsNone(sensor.read())
         for second in (30, 40):
@@ -265,7 +266,7 @@ class PMS5003Tests(SensorTestCase):
 
     def test_sleep_and_warm_up_return_no_new_sample(self):
         """Only report new frames. A wall clock correction leaves the schedule unchanged."""
-        sensor = sensors.PMS5003Sensor({})
+        sensor = sensors.PMS5003Sensor(self.config["pms5003"])
         driver = self.pm.return_value
         self.clock.monotonic.return_value = 29
         self.assertIsNone(sensor.read())
@@ -285,7 +286,8 @@ class PMS5003Tests(SensorTestCase):
 
     def test_timeout_closes_port_and_retry_warms_up_again(self):
         """A replacement driver needs a complete warm-up after the retry delay."""
-        manager = sensors.SensorManager({"scd41": {"enabled": False}})
+        self.config["pms5003"]["enabled"] = True
+        manager = sensors.SensorManager(self.config)
         driver = self.pm.return_value
         driver.read.side_effect = [TimeoutError(), driver.read.return_value]
         self.clock.monotonic.return_value = 30

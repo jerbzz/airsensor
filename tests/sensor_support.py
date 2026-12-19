@@ -2,16 +2,19 @@
 
 import sys
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from src import sensors
+from src.settings import DEFAULTS
 
 
 class SensorTestCase(unittest.TestCase):
     """Replace the drivers, keeping sensor selection and error handling under test."""
 
     def setUp(self):
+        self.config = deepcopy(DEFAULTS)
         self.bme = Mock(temperature=21.5, humidity=50, pressure=1001)
         self.light = Mock()
         self.light.get_lux.return_value = 18
@@ -53,7 +56,8 @@ class SensorTestCase(unittest.TestCase):
 
     def manager(self, *, scd=False, pm=False):
         """Use normal configuration switches, without PM sleep between test reads."""
-        return sensors.SensorManager({
-            "scd41": {"enabled": scd},
-            "pms5003": {"enabled": pm, "pm_sleep_enabled": False, "pm_warmup_time": 0},
-        })
+        config = deepcopy(self.config)
+        config["display"]["enabled"] = False  # Collect light with the board in synchronous tests.
+        config["scd41"]["enabled"] = scd
+        config["pms5003"].update(enabled=pm, pm_sleep_enabled=False, pm_warmup_time=0)
+        return sensors.SensorManager(config)

@@ -2,8 +2,11 @@
 
 import sys
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+from src.settings import DEFAULTS
 
 
 class DisplayTests(unittest.TestCase):
@@ -11,16 +14,27 @@ class DisplayTests(unittest.TestCase):
 
     def setUp(self):
         with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
-            from src.display import DisplayManager
+            from src import display
 
-        with patch.object(DisplayManager, "_initialise"):
-            self.display = DisplayManager({"screens": ["co2", "pm", "baro"]})
+        self.lcd = display
+
+        self.config = deepcopy(DEFAULTS["display"])
+        with patch.object(display.DisplayManager, "_initialise"):
+            self.display = display.DisplayManager(self.config | {"screens": ["co2", "pm", "baro"]})
         self.display.disp = Mock()
         self.display.draw = Mock()
         self.display.fonts = {"small": Mock(), "medium": Mock(), "tiny": Mock()}
         self.display._render_co2 = Mock()
         self.display._render_pm = Mock()
         self.display._render_baro = Mock()
+
+    def test_rotation_and_backlight_reach_the_driver(self):
+        """Apply the fresh LCD defaults and preserve explicit zero settings."""
+        for overrides, rotation, backlight in (({}, 270, 255), ({"rotation": 0, "brightness": 0}, 0, 0)):
+            with self.subTest(overrides=overrides), patch.object(self.lcd, "ST7735") as driver:
+                self.lcd.DisplayManager(self.config | overrides)
+                self.assertEqual(driver.call_args.kwargs["rotation"], rotation)
+                driver.return_value.set_backlight.assert_called_once_with(backlight)
 
     def test_pm_age_advances_in_seconds(self):
         """Inspect the LCD text without comparing fonts or pixels."""

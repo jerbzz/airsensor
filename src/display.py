@@ -40,7 +40,7 @@ class DisplayManager:
         self.fonts = {}
         self.current_screen = 0
         self.hand_near = False
-        self.screens = config.get('screens') or []
+        self.screens = config["screens"]
         self._initialise()
 
     def _initialise(self):
@@ -54,13 +54,13 @@ class DisplayManager:
                 cs=1,
                 dc=9,
                 backlight=12,
-                rotation=self.config.get('rotation', 0),
+                rotation=self.config["rotation"],
                 spi_speed_hz=10000000
             )
 
             self.disp.begin()
 
-            brightness = self.config.get('brightness', 1.0)
+            brightness = self.config["brightness"]
             self.disp.set_backlight(int(brightness * 255))
 
             self.img = Image.new('RGB', (WIDTH, HEIGHT), color=(0, 0, 0))

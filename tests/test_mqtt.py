@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
@@ -10,6 +11,7 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
 from src.mqtt_manager import MQTTManager
+from src.settings import DEFAULTS
 from tests.mqtt_support import BASE_TOPIC, connect_client, make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import sensors
 
@@ -165,9 +167,10 @@ class MQTTTests(unittest.TestCase):
 
     def test_default_base_topic(self):
         """An explicit device identifier can also supply the default topic."""
-        report = sensors.SensorReport({"scd41": {"enabled": False}, "pms5003": {"enabled": False}})
-        MQTTManager({"device": {"identifier": "airsensor_01"}}, report)
-        sensor = self.discovery()["components"]["lux"]
+        make_mqtt(scd=False, pm=False, base_topic="")
+        payload = self.discovery()
+        self.assertEqual(payload["device"]["manufacturer"], "Pimoroni")
+        sensor = payload["components"]["lux"]
         self.assertEqual(sensor["state_topic"], "airsensor_01/readings/lux")
 
     def test_explicit_base_topic_is_kept_with_automatic_discovery_id(self):
@@ -273,7 +276,9 @@ class MQTTTests(unittest.TestCase):
             availability_topics=(measurement.availability,),
             prepare=lambda _data: ({measurement: 12}, {measurement.availability: True}),
         )
-        manager = MQTTManager({"base_topic": BASE_TOPIC, "discovery": False}, report)
+        config = deepcopy(DEFAULTS["mqtt"])
+        config.update(base_topic=BASE_TOPIC, discovery=False)
+        manager = MQTTManager(config, report)
         self.connect()
         self.publish(manager)
         self.assertEqual(self.client.publish.call_args_list, [

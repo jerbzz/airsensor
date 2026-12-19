@@ -40,11 +40,11 @@ class MQTTManager:
     def __init__(self, settings: dict[str, Any], sensor_report, version: str = "unknown"):
         self.version = version
         self.sensor_report = sensor_report
-        self.discovery_prefix = settings.get("discovery_prefix", "homeassistant")
-        self.device_info = settings.get("device", {})
-        discovery = settings.get("discovery", True)
-        base_topic = settings.get("base_topic")
-        identifier = self.device_info.get("identifier")
+        self.discovery_prefix = settings["discovery_prefix"]
+        self.device_info = settings["device"]
+        discovery = settings["discovery"]
+        base_topic = settings["base_topic"]
+        identifier = self.device_info["identifier"]
         if not identifier and (discovery or not base_topic):
             identifier = _hardware_identifier()
         if not base_topic and not identifier:
@@ -64,13 +64,11 @@ class MQTTManager:
         self.client.on_connect_fail = self._on_connect_fail
         self.client.on_disconnect = self._on_disconnect
         self.client.will_set(self.availability_topic, "offline", qos=1, retain=True)
-        if settings.get("username"):
-            self.client.username_pw_set(settings["username"], settings.get("password"))
+        if settings["username"]:
+            self.client.username_pw_set(settings["username"], settings["password"])
 
-        broker = settings.get("broker", "homeassistant.local")
-        port = settings.get("port", 1883)
         self.client.reconnect_delay_set(min_delay=1, max_delay=120)
-        self.client.connect_async(broker, port)
+        self.client.connect_async(settings["broker"], settings["port"])
         self.client.loop_start()
 
     def _on_connect(self, client, _userdata, _flags, reason_code, _properties):
@@ -111,9 +109,9 @@ class MQTTManager:
         identifier = self.device_identifier
         device = {
             "identifiers": [identifier],
-            "name": self.device_info.get("name", "Air Quality Sensor"),
-            "manufacturer": self.device_info.get("manufacturer", "artyzan.net"),
-            "model": self.device_info.get("model", "Enviro+"),
+            "name": self.device_info["name"],
+            "manufacturer": self.device_info["manufacturer"],
+            "model": self.device_info["model"],
             "sw_version": self.version,
         }
         online = {"topic": self.availability_topic}

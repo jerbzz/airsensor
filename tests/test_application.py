@@ -10,7 +10,6 @@ from threading import Event
 from unittest.mock import Mock, patch
 
 from src import mqtt_manager
-from src.settings import DEFAULTS
 from tests.mqtt_support import make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import SensorTestCase, sensors
 
@@ -40,7 +39,7 @@ class ApplicationTests(SensorTestCase):
         self.main = main
         self.client = mock_client(self)
         self.app = main.Airsensor.__new__(main.Airsensor)
-        self.app.config = DEFAULTS.copy()
+        self.app.config = self.config
         self.now = 0
         self.app.update_interval = 20
         self.app.display_cycle_time = 10
@@ -51,7 +50,7 @@ class ApplicationTests(SensorTestCase):
 
     def test_startup_announces_version_at_warning_level(self):
         """The service journal should get one version line even with INFO disabled."""
-        self.app.config = {**DEFAULTS, "display": {**DEFAULTS["display"], "enabled": False}}
+        self.app.config["display"]["enabled"] = False
         with (patch.object(self.main, "software_version", return_value="v2.0.0"),
               patch.object(self.main, "SensorManager"),
               self.assertNoLogs(self.main.logger, level="WARNING"),
@@ -81,7 +80,7 @@ class ApplicationTests(SensorTestCase):
 
     def test_missing_mqtt_identity_leaves_local_components_running(self):
         """A missing board serial must not stop sensing or the display."""
-        self.app.config = {**DEFAULTS, "mqtt": {**DEFAULTS["mqtt"], "enabled": True}}
+        self.app.config["mqtt"]["enabled"] = True
         self.app.mqtt = None
         self.client.reset_mock()
         with (patch.object(mqtt_manager, "_hardware_identifier", return_value=None),
@@ -240,7 +239,8 @@ class ApplicationTests(SensorTestCase):
 
     def test_sleeping_particles_stay_on_display_only(self):
         """Publish a fresh zero once per wake, even if the value never changes."""
-        self.app.sensors = sensors.SensorManager({})
+        self.config["pms5003"]["enabled"] = True
+        self.app.sensors = sensors.SensorManager(self.config)
         self.pm.return_value.read.return_value.pm_ug_per_m3.side_effect = lambda size: 0
         self.clock.monotonic.side_effect = lambda: self.now
         self.clock.time.side_effect = lambda: 1000 + self.now
@@ -256,7 +256,8 @@ class ApplicationTests(SensorTestCase):
 
     def test_first_pm_sample_survives_startup_and_is_not_repeated(self):
         """Preserve a fresh sample taken before the first reporting deadline."""
-        self.app.sensors = sensors.SensorManager({"pms5003": {"pm_warmup_time": 0}})
+        self.config["pms5003"].update(enabled=True, pm_warmup_time=0)
+        self.app.sensors = sensors.SensorManager(self.config)
         self.run_at(range(31))
         self.assertEqual(sum(c.args[0].endswith("/pm25") for c in self.client.publish.call_args_list), 1)
         self.pm.return_value.read.assert_called_once()
@@ -310,7 +311,7 @@ class ApplicationTests(SensorTestCase):
 
     def test_partial_startup_failure_closes_started_components(self):
         """Failure to start MQTT must close the display and sensors already running."""
-        self.app.config = {**DEFAULTS, "mqtt": {**DEFAULTS["mqtt"], "enabled": True}}
+        self.app.config["mqtt"]["enabled"] = True
         self.app.mqtt = None
         fatal = RuntimeError("MQTT startup failed")
         with (patch.object(self.main, "DisplayManager") as display,
@@ -371,7 +372,7 @@ class ApplicationTests(SensorTestCase):
             from src.display import DisplayManager
 
         with patch.object(DisplayManager, "_initialise"):
-            self.app.display = DisplayManager({"screens": ["co2", "baro"]})
+            self.app.display = DisplayManager(self.config["display"] | {"screens": ["co2", "baro"]})
         self.app.display.update = Mock()
         turns = []
         self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))
