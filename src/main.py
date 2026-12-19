@@ -15,9 +15,10 @@ from threading import Event
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
 
-from sensors import SensorManager, SensorReport
 from display import DisplayManager
 from mqtt_manager import MQTTManager, MQTTSetupError
+from reporting import SensorReport
+from sensors import SensorManager
 from settings import ConfigError, DEFAULT_CONFIG_PATH, load_config
 from version import software_version
 

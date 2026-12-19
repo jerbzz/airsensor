@@ -6,7 +6,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
-from math import isfinite
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -46,83 +45,6 @@ class PMS5003Data:
     pm25: float | None = None  # μg/m³
     pm10: float | None = None  # μg/m³
     pm_timestamp: float | None = None  # When PM data was last updated
-
-
-@dataclass(frozen=True)
-class Measurement:
-    """Describe a reported field and the sample that supplies it."""
-
-    key: str
-    name: str
-    unit: str
-    device_class: str | None = None
-    icon: str | None = None
-    availability: str | None = None
-    diagnostic: bool = False
-    source: str = "enviro"
-    field: str | None = None
-    digits: int | None = 2
-    display_precision: int | None = None
-    enabled: bool = True
-
-
-class SensorReport:
-    """Select and prepare the configured sensor measurements for reporting."""
-
-    def __init__(self, config: dict[str, Any]):
-        definitions = tuple(self._measurements(config["scd41"]["enabled"], config["pms5003"]["enabled"]))
-        self.measurements = tuple(item for item in definitions if item.enabled)
-        # Include disabled groups so previously discovered entities still go offline.
-        self.availability_topics = tuple(dict.fromkeys(item.availability for item in definitions if item.availability))
-        self._enabled_groups = {item.availability: item.source for item in self.measurements if item.availability}
-
-    @staticmethod
-    def _measurements(scd41, pms5003):
-        """Define the stable measurement keys, metadata and reporting order."""
-        yield Measurement("co2", "CO2", "ppm", "carbon_dioxide", "mdi:molecule-co2",
-                          availability="scd41/availability", source="scd41", enabled=scd41)
-
-        for key, name, unit in (("temperature", "Temperature", "°C"), ("humidity", "Humidity", "%")):
-            yield Measurement(key, name, unit, key, source="scd41", availability=f"scd41/{key}/availability",
-                              display_precision=1, enabled=scd41)
-            yield Measurement(key, name, unit, key, display_precision=1, enabled=not scd41)
-
-        if scd41:
-            yield Measurement("temperature_diagnostic", "Temperature (BME280)", "°C", "temperature",
-                              field="temperature", diagnostic=True, display_precision=1)
-            yield Measurement("humidity_diagnostic", "Humidity (BME280)", "%", "humidity",
-                              field="humidity", diagnostic=True, display_precision=1)
-
-        yield Measurement("pressure", "Pressure", "hPa", "pressure", display_precision=1)
-        for key, name in (("pm1", "PM1"), ("pm25", "PM2.5"), ("pm10", "PM10")):
-            yield Measurement(key, name, "μg/m³", key, "mdi:smoke",
-                              availability="pms5003/availability", source="pms5003", enabled=pms5003)
-
-        yield Measurement("lux", "Light Level", "lx", "illuminance", digits=1)
-        yield Measurement("oxi", "Oxidising Gases", "Ω", icon="mdi:molecule", field="oxidising", digits=None)
-        yield Measurement("red", "Reducing Gases", "Ω", icon="mdi:molecule", field="reducing", digits=None)
-        yield Measurement("nh3", "Ammonia", "Ω", icon="mdi:molecule", digits=None)
-
-    def prepare(self, data):
-        """Return measurements and readiness, omitting groups still waiting for a new sample."""
-        availability = {
-            topic: False for topic in self.availability_topics
-            if topic not in self._enabled_groups or self._enabled_groups[topic] in data
-        }
-
-        values = {}
-        for measurement in self.measurements:
-            topic = measurement.availability
-            if topic and topic not in availability:
-                continue
-            value = getattr(data.get(measurement.source), measurement.field or measurement.key, None)
-            if value is None or not isfinite(value):
-                values[measurement] = None
-            else:
-                values[measurement] = round(value, measurement.digits)
-                if topic:
-                    availability[topic] = True
-        return values, availability
 
 
 class ManagedSensor:

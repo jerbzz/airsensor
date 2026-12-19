@@ -11,6 +11,7 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
 from src.mqtt_manager import MQTTManager
+from src.reporting import Measurement
 from src.settings import DEFAULTS
 from tests.mqtt_support import BASE_TOPIC, connect_client, make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import sensors
@@ -270,7 +271,7 @@ class MQTTTests(unittest.TestCase):
 
     def test_publish_order_uses_the_report_without_sensor_specific_rules(self):
         """State, group readiness and device readiness are sent in that order for any measurement."""
-        measurement = sensors.Measurement("example", "Example", "lx", availability="example/availability")
+        measurement = Measurement("example", "Example", "lx", availability="example/availability")
         report = SimpleNamespace(
             measurements=(measurement,),
             availability_topics=(measurement.availability,),

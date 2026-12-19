@@ -8,7 +8,7 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
 from src.mqtt_manager import MQTTManager
-from src.sensors import SensorReport
+from src.reporting import SensorReport
 from src.settings import DEFAULTS
 
 BASE_TOPIC = "test/airsensor"

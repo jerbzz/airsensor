@@ -194,12 +194,15 @@ on Windows. Physical checks remain pending for 5.5j.
 
 ### 5.5d — Separate reporting from sensor acquisition
 
-- [ ] Move `Measurement` and `SensorReport` together into `reporting.py`.
-  Keep driver code independent of Home Assistant metadata and leave MQTT
-  connection management in `mqtt_manager.py`.
-- **Verify** discovery payloads, IDs, topics, precision and availability across
-  all four add-on combinations. Check that disabled groups still go offline
-  and an offline SCD41 never promotes the BME280 to primary.
+- [x] Moved `Measurement` and `SensorReport` unchanged into `reporting.py`.
+  Hardware acquisition stays in `sensors.py` and MQTT connections in `mqtt_manager.py`.
+
+**Verified locally.** All 143 tests passed, including disabled groups and
+BME280 diagnostic readings during SCD41 outages. Across all four add-on
+combinations, 256 simulated MQTT publish calls matched `4960f8a` in order,
+topics, payloads and options through discovery, readings, outages and reconnect.
+Local Pylint scored 9.40/10 with Pi driver imports unresolved on Windows.
+Physical and live broker checks remain pending for 5.5j.
 
 ### 5.5e — Simplify application startup
 
