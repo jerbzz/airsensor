@@ -127,7 +127,7 @@ safety categories from these cross-sensitive channels.
 4. **Phase 2.4c hardware verification** - Home Assistant recorded CO2 during settling after cold boot and service restart on `a00c68f`. Temperature and humidity resumed together after the settling window. A previous 80-second SCD41 outage recovered while other sensors continued reporting. Check for transient stale readings on MQTT reconnect during settling.
 5. **Phase 2.4d.2–3** - Verify the native SCD41 and software BME280 offsets on the Pi and compare humidity against both references.
 6. **Phase 2.4e** - Measure gas warm-up and restart repeatability before evaluating relative response. Local tests verify that the LTR559 releases its I2C handle. Check light and proximity recovery on the Pi and compare clean installs before deciding whether to remove `enviroplus`.
-7. **Phase 2.6** - Local tests cover cleanup after partial startup, continuing cleanup after one component fails, and preserving the original fatal error. On the Pi, verify normal stop, stop during a pending read, and systemd restart after a fatal exit.
+7. **Phase 2.6 — verified on the Pi at `798f230` (2026-12-19).** A normal service stop returned status 0 and left the gas heater GPIO low. With a controlled pause in a PMS5003 read, SIGTERM waited for the read to return before closing the sensors and turning off the LCD. systemd completed the stop in 17.4 seconds. A deliberate application exception in a temporary unit preserved the original traceback, exited with status 1, and triggered one automatic restart. Home Assistant received fresh measurements after that restart and again after the regular service was restored.
 
 ## Later phases
 
