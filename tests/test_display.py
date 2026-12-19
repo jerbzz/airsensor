@@ -36,16 +36,75 @@ class DisplayTests(unittest.TestCase):
                 self.assertEqual(driver.call_args.kwargs["rotation"], rotation)
                 driver.return_value.set_backlight.assert_called_once_with(backlight)
 
+    def test_co2_thresholds(self):
+        """Keep labels and colours aligned on either side of each boundary."""
+        del self.display._render_co2
+        self.display.fonts["huge"] = Mock()
+        for ppm, label, colour in (
+            (799, "GOOD", (0, 255, 0)),
+            (800, "MODERATE", (255, 255, 0)),
+            (999, "MODERATE", (255, 255, 0)),
+            (1000, "POOR", (255, 165, 0)),
+            (1499, "POOR", (255, 165, 0)),
+            (1500, "UNHEALTHY", (255, 0, 0)),
+        ):
+            sample = SimpleNamespace(co2=ppm, temperature=None, humidity=None)
+            self.check_colours("co2", {"scd41": sample}, {label: colour, str(ppm): colour})
+            self.check_colours("summary", {"scd41": sample}, {f"CO2: {ppm}ppm": colour})
+
+    def check_colours(self, screen, data, expected):
+        """Compare rendered text colours without relying on draw order."""
+        with self.subTest(screen=screen, expected=expected):
+            self.display.screens = [screen]
+            self.display.draw.text.reset_mock()
+            self.display.update(data)
+            colours = {c.args[1]: c.kwargs["fill"] for c in self.display.draw.text.call_args_list}
+            for text, colour in expected.items():
+                self.assertEqual(colours[text], colour)
+
+    def test_pm_thresholds(self):
+        """Use the same PM colours on the detail and summary screens."""
+        del self.display._render_pm
+        self.display.fonts["large"] = Mock()
+        for value, colour in ((11, (0, 255, 0)), (12, (255, 255, 0)), (34, (255, 255, 0)), (35, (255, 0, 0))):
+            sample = SimpleNamespace(pm1=None, pm25=value, pm10=None, pm_timestamp=None)
+            self.check_colours("pm", {"pms5003": sample}, {str(value): colour})
+            self.check_colours("summary", {"pms5003": sample}, {f"PM2.5: {value} μg/m³": colour})
+
+    def test_gas_and_weather_colours(self):
+        """Keep adjacent values distinct on the gas and weather screens."""
+        env = SimpleNamespace(oxidising=1000, reducing=2000, nh3=3000, pressure=1013, lux=45)
+        self.check_colours("gas", {"enviro": env}, {
+            "Oxidising: 1000 Ω": self.lcd.ORANGE,
+            "Reducing: 2000 Ω": self.lcd.LIGHT_BLUE,
+            "NH3: 3000 Ω": self.lcd.GREEN,
+        })
+        del self.display._render_baro
+        self.display.fonts["large"] = Mock()
+        self.check_colours("baro", {"enviro": env}, {
+            "1013.0": self.lcd.WHITE,
+            "Light: 45.0 lux": self.lcd.YELLOW,
+        })
+
+    def test_missing_font_uses_fallback_for_all_sizes(self):
+        """Pillow can raise OSError when it cannot open a font."""
+        with (patch.object(self.lcd.ImageFont, "truetype", side_effect=OSError("cannot open resource")),
+              patch.object(self.lcd.ImageFont, "load_default") as fallback,
+              self.assertLogs(self.lcd.logger, level="WARNING")):
+            display = self.lcd.DisplayManager(self.config)
+        fallback.assert_called_once_with()
+        self.assertEqual(set(display.fonts), {"tiny", "small", "medium", "large", "huge"})
+        self.assertTrue(all(font is fallback.return_value for font in display.fonts.values()))
+
     def test_pm_age_advances_in_seconds(self):
         """Inspect the LCD text without comparing fonts or pixels."""
         del self.display._render_pm  # Use the real renderer for this test.
-        self.display.clear = Mock()
         self.display.fonts["large"] = Mock()
         sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, pm_timestamp=1000)
         for age, expected in ((0, "Live"), (2.9, "Live"), (3, "3s"), (10, "10s"), (181, "3:01")):
             with self.subTest(age=age), patch("time.time", return_value=1000 + age):
                 self.display.draw.text.reset_mock()
-                self.display._render_pm({"pms5003": sample})
+                self.display.update({"pms5003": sample})
                 labels = [call.args[1] for call in self.display.draw.text.call_args_list]
                 self.assertIn(expected, labels)
 
@@ -77,6 +136,7 @@ class DisplayTests(unittest.TestCase):
         data = {"scd41": SimpleNamespace(co2=701)}
         self.display.update(data)
         self.display._render_co2.assert_called_once_with(data)
+        self.display.draw.rectangle.assert_called_once()
         self.display.disp.display.assert_called_once()
 
     def test_display_skips_two_unavailable_screens(self):
@@ -107,6 +167,9 @@ class DisplayTests(unittest.TestCase):
         with patch.object(self.display, "_is_screen_available",
                           side_effect=[False, False, AssertionError("Repeated screen search")]):
             self.display.update({})
+        self.display.draw.rectangle.assert_called_once()
+        self.assertEqual(self.display.draw.text.call_args.args[1], "No data")
+        self.display.disp.display.assert_called_once()
         self.display._render_co2.assert_not_called()
         self.display._render_pm.assert_not_called()
 

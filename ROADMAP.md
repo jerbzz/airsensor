@@ -177,12 +177,20 @@ on Windows. Physical checks remain pending for 5.5j.
 
 ### 5.5c — Simplify LCD rendering
 
-- [ ] Derive CO2 colour and label together. Share PM2.5 colour selection across
-  screens. Name repeated colours and consolidate font loading and screen clearing.
-- [ ] Review repeated drawing calls and screen dispatch. Keep screen layouts
-  readable and leave visual redesign for Phase 7.
-- **Verify** both sides of each colour threshold, missing fonts, partial data,
-  held screens and the no-data message. Compare previews of all six screens.
+- [x] Shared CO2 labels and colours, PM2.5 colours, title drawing and font
+  loading. Clear and send each frame once, including the no-data message.
+- [x] Kept explicit screen selection so each of the six renderers is easy
+  to find. Visual redesign remains in Phase 7.
+
+- [x] Used named colours throughout. NH3 now uses green alongside orange
+  and light blue. Light uses yellow alongside white pressure.
+
+**Verified locally.** All 143 tests passed, including colour boundaries, partial
+data, held screens and missing fonts. Against `2002a88`, only the NH3 and light
+rows changed across startup and 54 Pillow frames. Previews used DejaVu Sans
+and substituted Arial Bold for DejaVu Sans Bold. All six screens also rendered with Pillow's
+fallback font. Local Pylint scored 9.40/10 with Pi driver imports unresolved
+on Windows. Physical checks remain pending for 5.5j.
 
 ### 5.5d — Separate reporting from sensor acquisition
 
