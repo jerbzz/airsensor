@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""
-MQTT Manager - Handles Home Assistant MQTT integration
-Includes auto-discovery and clean data publishing
-"""
+"""Publish Airsensor readings and Home Assistant MQTT discovery."""
 
 import json
 import logging

@@ -139,7 +139,7 @@ safety categories from these cross-sensitive channels.
   - **Pi checks pending.** At `600a183`, confirm that a repeat install with the hardware ready omits the reboot prompt. Enable the PMS5003 with `pms5003.serialport` omitted and confirm fresh frames via `/dev/serial0`. Verify the wizard with both optional sensors on a fresh card, then verify that an upgrade from a previous release preserves the saved YAML and keeps the previous release available.
 ## Phase 5.5 — Simplification and maintainability
 
-**Planned.** Work through one stage at a time. The review baseline is `4d2e6ee`
+**In progress.** Work through one stage at a time. The review baseline is `4d2e6ee`
 with 137 local unit tests passing. Keep existing YAML, entity IDs, topics and
 local operation during MQTT outages. Agree any change in behaviour separately.
 
@@ -150,13 +150,17 @@ designs, keeping the current approach is a valid outcome. Record why.
 
 ### 5.5a — Remove unused code
 
-- [ ] Check callers before removing the unused `noise_level` field, the empty
-  `_log_data()` call and method, and redundant timestamps. Preserve PM age and
-  keep existing YAML with `logging.enabled` readable. Review logging policy in 5.5h.
-- [ ] Check whether `read_all()` belongs in test support. If moved, exercise the
-  production read methods and cover the separate light and proximity schedule.
-  Remove outdated descriptions and comments that repeat the code.
-- **Verify** partial readings, PM age and logging output against the baseline.
+- [x] Removed `noise_level`, the empty `_log_data()` call and method, and the
+  unused environmental timestamp. Kept the SCD41 driver timestamp and PM age.
+- [x] Updated module descriptions and removed redundant comments. Kept
+  `read_all()` because moving a one-line helper would affect 61 test calls.
+  Revisit it with the reading interfaces in 5.5g.
+
+**Verified locally.** All 137 tests passed, including partial readings, PM age
+and log precision. A separate check confirmed identical measurement logs with
+`logging.enabled` set to true and false. Logging policy remains open for 5.5h.
+Local Pylint stayed at 9.38/10 with Pi driver imports unresolved on Windows.
+Pi checks remain pending for 5.5j.
 
 ### 5.5b — Define configuration defaults once
 

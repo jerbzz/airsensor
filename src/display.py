@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""
-Display Manager - Handles the Enviro+ ST7735 LCD display
-Clean, modular screen management
-"""
+"""Render sensor readings on the Enviro+ LCD."""
 
 import time
 import logging
@@ -63,18 +60,14 @@ class DisplayManager:
 
             self.disp.begin()
 
-            # Set brightness
             brightness = self.config.get('brightness', 1.0)
             self.disp.set_backlight(int(brightness * 255))
 
-            # Create image buffer
             self.img = Image.new('RGB', (WIDTH, HEIGHT), color=(0, 0, 0))
             self.draw = ImageDraw.Draw(self.img)
 
-            # Load fonts
             self._load_fonts()
 
-            # Show startup screen
             self._show_startup()
 
             logger.info("Display initialised")
@@ -86,7 +79,6 @@ class DisplayManager:
     def _load_fonts(self):
         """Load fonts for display"""
         try:
-            # Try to load nice fonts
             self.fonts = {
                 'tiny': ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 10),
                 'small': ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 12),
@@ -95,7 +87,6 @@ class DisplayManager:
                 'huge': ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 32)
             }
         except FileNotFoundError:
-            # Fallback to default font
             logger.warning("Could not load TrueType fonts, using default")
             self.fonts = {
                 'tiny': ImageFont.load_default(),
@@ -139,7 +130,6 @@ class DisplayManager:
             self.disp.display(self.img)
             return
 
-        # Render the screen
         if screen_name == 'co2':
             self._render_co2(data)
         elif screen_name == 'temp':
@@ -153,7 +143,6 @@ class DisplayManager:
         elif screen_name == 'summary':
             self._render_summary(data)
 
-        # Display
         self.disp.display(self.img)
 
     @staticmethod
@@ -225,7 +214,6 @@ class DisplayManager:
         color = self._get_co2_color(co2)
         label = self._get_co2_label(co2)
 
-        # Title
         self.draw.text((5, 2), "CO2", font=self.fonts['medium'], fill=(200, 200, 200))
 
         # Large CO2 value
@@ -260,7 +248,6 @@ class DisplayManager:
         self.clear()
 
         pms = data.get('pms5003')
-        # Title
         self.draw.text((5, 2), "Particulate Matter", font=self.fonts['small'], fill=(200, 200, 200))
 
         # Show data age if available
@@ -298,7 +285,6 @@ class DisplayManager:
 
         enviro = data.get('enviro')
 
-        # Title
         self.draw.text((5, 2), "Gas Sensors", font=self.fonts['small'], fill=(200, 200, 200))
 
         rows = (
@@ -316,14 +302,12 @@ class DisplayManager:
 
         enviro = data.get('enviro')
 
-        # Title
         self.draw.text((5, 2), "Weather", font=self.fonts['small'], fill=(200, 200, 200))
 
         # Pressure (large)
         self.draw.text((10, 25), _text(enviro.pressure, decimals=1), font=self.fonts['large'], fill=(255, 255, 255))
         self.draw.text((110, 32), "hPa", font=self.fonts['small'], fill=(150, 150, 150))
 
-        # Light level
         if _valid(enviro.lux):
             self.draw.text((5, 58), f"Light: {enviro.lux:.1f} lux", font=self.fonts['tiny'], fill=(200, 200, 100))
 
@@ -334,28 +318,23 @@ class DisplayManager:
         scd41 = data.get('scd41')
         pms = data.get('pms5003')
 
-        # Title
         self.draw.text((5, 2), "Summary", font=self.fonts['small'], fill=(200, 200, 200))
 
         y = 18
 
-        # CO2
         if scd41 and _valid(scd41.co2):
             color = self._get_co2_color(scd41.co2)
             self.draw.text((5, y), f"CO2: {scd41.co2}ppm", font=self.fonts['small'], fill=color)
             y += 14
 
-        # Temperature
         if scd41 and _valid(scd41.temperature):
             self.draw.text((5, y), f"Temp: {scd41.temperature:.1f}°C", font=self.fonts['tiny'], fill=(255, 150, 0))
             y += 11
 
-        # Humidity
         if scd41 and _valid(scd41.humidity):
             self.draw.text((5, y), f"RH: {scd41.humidity:.1f}%", font=self.fonts['tiny'], fill=(100, 200, 255))
             y += 11
 
-        # PM2.5
         if pms and _valid(pms.pm25):
             pm_color = (0, 255, 0) if pms.pm25 < 12 else (255, 255, 0) if pms.pm25 < 35 else (255, 0, 0)
             self.draw.text((5, y), f"PM2.5: {pms.pm25:.0f} μg/m³", font=self.fonts['tiny'], fill=pm_color)

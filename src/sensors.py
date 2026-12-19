@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""
-Sensor Manager - Handles all sensor interactions
-Clean interface to read from SCD41 and Enviro+ sensors
-"""
+"""Read and manage the Enviro+, SCD41 and PMS5003 sensors."""
 
 import logging
 import time
@@ -40,8 +37,6 @@ class EnviroData:
     lux: float | None = None
     proximity: int | None = None
 
-    # Noise
-    noise_level: float | None = None  # dB
 
 @dataclass
 class PMS5003Data:
@@ -475,10 +470,8 @@ class SensorManager:
 
     def read_environment(self) -> dict[str, Any]:
         """Read the board and check whether the SCD41 has a new sample."""
-        timestamp = time.time()
         enviro = self.enviro.read(self.latest_inputs)
         return {
-            "timestamp": timestamp,
             "enviro": enviro,
             "scd41": self.scd41.read(pressure=enviro.pressure) if self.scd41 else None,
         }
@@ -493,7 +486,7 @@ class SensorManager:
         return {"pms5003": sample}
 
     def read_all(self) -> dict[str, Any]:
-        """Collect both groups synchronously."""
+        """Read both scheduled groups synchronously using the latest inputs."""
         return self.read_environment() | self.read_particles()
 
     def close(self):

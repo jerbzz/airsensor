@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""
-CO2 Monitor - Main Application
-Clean, modern environmental monitoring system
-Hardware: Raspberry Pi Zero 2 W + Enviro+ + SCD41
-"""
+"""Coordinate Airsensor startup, sampling, reporting and shutdown."""
 
 import sys
 import time
@@ -74,10 +70,8 @@ class Airsensor:
         self.update_interval = self.config['general']['update_interval']
         self.display_cycle_time = self.config['display']['cycle_time']
 
-        # Setup logging
         self._setup_logging()
 
-        # Register signal handlers
         signal.signal(signal.SIGINT, self._signal_handler)
         signal.signal(signal.SIGTERM, self._signal_handler)
 
@@ -85,10 +79,8 @@ class Airsensor:
         """Setup logging configuration"""
         log_level = getattr(logging, self.config['general']['log_level'])
 
-        # Create logs directory if it doesn't exist
         Path("logs").mkdir(exist_ok=True)
 
-        # Configure logging
         logging.basicConfig(
             level=log_level,
             format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -114,7 +106,6 @@ class Airsensor:
                 logger.info("Initialising display...")
                 self.display = DisplayManager(display_settings)
 
-            # Initialise sensors
             logger.info("Initialising sensors...")
             addons = {name: self.config[name] for name in ("scd41", "pms5003")}
             self.sensors = SensorManager({
@@ -123,7 +114,6 @@ class Airsensor:
                 "display": {key: display_settings[key] for key in ("enabled", "screens")},
             })
 
-            # Initialise MQTT
             if self.config['mqtt']['enabled']:
                 logger.info("Initialising MQTT...")
                 report_settings = {name: {"enabled": section["enabled"]} for name, section in addons.items()}
@@ -202,13 +192,8 @@ class Airsensor:
         """Log and publish only at the configured reporting interval."""
         self._log_readings(data)
 
-        # Publish to MQTT
         if self.mqtt:
             self.mqtt.publish_data(data)
-
-        # Optional: Log to file
-        if self.config['logging']['enabled']:
-            self._log_data(data)
 
     @staticmethod
     def _log_readings(data: dict):
@@ -236,11 +221,6 @@ class Airsensor:
             logger.info("MICS6814: Oxi = %s, Red = %s, NH3 = %s",
                         value(env.oxidising, "kΩ", 3, scale=1000), value(env.reducing, "kΩ", 3, scale=1000),
                         value(env.nh3, "kΩ", 3, scale=1000))
-
-    def _log_data(self, data: dict):
-        """Log sensor data to file"""
-        # TODO: Implement CSV or JSON logging if needed
-        pass
 
     def stop(self, *, raise_errors=True):
         """Attempt every close, then raise the first cleanup error if requested."""
