@@ -137,6 +137,119 @@ safety categories from these cross-sensitive channels.
   - **Repeat install verified on `13f1dc2`.** The installer exposed only the required OS Python packages to the venv. The run completed without the PyYAML or `types-seaborn` messages, and the LCD worked without a reboot.
   - **Verified locally and in GitHub Actions.** At `600a183`, all 136 local unit tests passed and GitHub Actions unit tests and lint passed. Installer coverage includes the first-install wizard, unattended flags, preserved and migrated YAML, and failure before switching releases. Wheel resolution was verified for Python 3.11 and 3.13 on ARM64 and armhf. The OS supplies SPI on both architectures and also Pillow and NumPy on armhf.
   - **Pi checks pending.** At `600a183`, confirm that a repeat install with the hardware ready omits the reboot prompt. Enable the PMS5003 with `pms5003.serialport` omitted and confirm fresh frames via `/dev/serial0`. Verify the wizard with both optional sensors on a fresh card, then verify that an upgrade from a previous release preserves the saved YAML and keeps the previous release available.
+## Phase 5.5 — Simplification and maintainability
+
+**Planned.** Work through one stage at a time. The review baseline is `4d2e6ee`
+with 137 local unit tests passing. Keep existing YAML, entity IDs, topics and
+local operation during MQTT outages. Agree any change in behaviour separately.
+
+For each stage, review the diff, add regression tests for changed behaviour and
+run `python -m unittest discover -s tests -v`. Record unit tests, lint and Pi
+checks separately, including anything still pending. Where a stage compares
+designs, keeping the current approach is a valid outcome. Record why.
+
+### 5.5a — Remove unused code
+
+- [ ] Check callers before removing the unused `noise_level` field, the empty
+  `_log_data()` call and method, and redundant timestamps. Preserve PM age and
+  keep existing YAML with `logging.enabled` readable. Review logging policy in 5.5h.
+- [ ] Check whether `read_all()` belongs in test support. If moved, exercise the
+  production read methods and cover the separate light and proximity schedule.
+  Remove outdated descriptions and comments that repeat the code.
+- **Verify** partial readings, PM age and logging output against the baseline.
+
+### 5.5b — Define configuration defaults once
+
+- [ ] Use `settings.DEFAULTS` and `load_config()` as the authority for omitted
+  settings. Replace component fallbacks for guaranteed keys with direct access.
+  Start with conflicting sensor enable flags, LCD rotation and MQTT manufacturer.
+- [ ] Build test fixtures from independent copies of the validated defaults.
+- **Verify** the fresh template, full example and partial YAML reach components
+  with the same values. Preserve explicit false, zero and empty lists.
+
+### 5.5c — Simplify LCD rendering
+
+- [ ] Derive CO2 colour and label together. Share PM2.5 colour selection across
+  screens. Name repeated colours and consolidate font loading and screen clearing.
+- [ ] Review repeated drawing calls and screen dispatch. Keep screen layouts
+  readable and leave visual redesign for Phase 7.
+- **Verify** both sides of each colour threshold, missing fonts, partial data,
+  held screens and the no-data message. Compare previews of all six screens.
+
+### 5.5d — Separate reporting from sensor acquisition
+
+- [ ] Move `Measurement` and `SensorReport` together into `reporting.py`.
+  Keep driver code independent of Home Assistant metadata and leave MQTT
+  connection management in `mqtt_manager.py`.
+- **Verify** discovery payloads, IDs, topics, precision and availability across
+  all four add-on combinations. Check that disabled groups still go offline
+  and an offline SCD41 never promotes the BME280 to primary.
+
+### 5.5e — Simplify application startup
+
+- [ ] Pass validated sensor sections and explicit options to constructors.
+  Let the application decide when fast proximity sampling is needed. Avoid
+  rebuilding nested dictionaries or passing broker credentials to sensors.
+- [ ] Review moving logging and signal registration to the entry point so tests
+  can construct `Airsensor` normally without bypassing `__init__()`.
+- **Verify** startup with the LCD and MQTT independently disabled, missing MQTT
+  identity, partial initialisation failure and cleanup after an exception.
+
+### 5.5f — Give display timing one owner
+
+- [ ] Keep sampling and reporting in the application. Bring refresh and rotation
+  deadlines together with screen selection and gesture handling in the display.
+  Preserve the worker pool and one outstanding read per schedule.
+- **Verify** with a simulated clock and a delayed serial read. Check one-second
+  refresh, hold on approach, one advance on withdrawal, recovery after proximity
+  failure and unchanged reporting frequency. Cover zero, one and multiple screens.
+
+### 5.5g — Clarify sensor interfaces and reading freshness
+
+- [ ] Compare explicit `read_into()` and `read()` operations with the current
+  shared wrapper. Keep one retry policy and hide direct driver inspection
+  behind a public availability check.
+- [ ] Compare a small `Readings` dataclass with the existing dictionaries.
+  Trace a complete PM cycle through both designs before choosing. Document
+  how each represents waiting, failure and a fresh sample.
+- **Verify** a sleeping sensor leaves cached PM on the LCD only, a fault marks
+  PM offline and a fresh frame reaches MQTT and the log once. Check zero values,
+  partial gas reads, retry deadlines and SCD41 settling.
+
+### 5.5h — Decide logging and stale-reading behaviour
+
+- [ ] **Logging.** Compare journal-only diagnostics with a rotating local file.
+  Account for the existing log path, troubleshooting instructions and reserved
+  YAML switch. Agree the storage policy before changing handlers.
+- [ ] **MQTT.** Reproduce a valid onboard reading followed by a failure while
+  connected, and a PM frame pending across reconnect. Inspect broker messages
+  and Home Assistant history. Agree when to clear or retain the previous value.
+- **Verify** each decision separately. Check log retention and startup messages,
+  healthy neighbouring measurements, fresh state before online availability
+  and continued sensing and LCD updates without a broker.
+
+### 5.5i — Standardise imports and the entry point
+
+- [ ] Compare consistent flat imports with an `airsensor` package launched by
+  `python -m airsensor`. Choose one import convention for the app, tests and
+  installer checks. Remove redundant path edits and test module aliases.
+- [ ] Check every launch path, including systemd, the development checkout,
+  installer preflight and archive version lookup. Update affected instructions.
+- **Verify** each launch path loads the intended modules once and reports the
+  expected version from both a checkout and an installed release.
+
+### 5.5j — Verify the consolidated application
+
+- [ ] Record the revision, full unit suite and lint results. Review outstanding
+  Phase 5 Pi checks and list any remaining gaps before tagged release testing.
+- [ ] On the Pi, check cold boot, LCD rotation and gestures during a slow PM
+  read, sensor recovery, SCD41 settling, clean shutdown and service restart.
+- [ ] Interrupt MQTT and confirm local operation. On reconnect, check all 13
+  entities with both add-ons enabled, availability order and one publication
+  per fresh PM frame at the broker. Record observations against the revision.
+
+## Phase 6 and beyond
+
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
 - **6.5** - clean up documentation - "less is more"
 - **7 — Display improvements**
