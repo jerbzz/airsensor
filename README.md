@@ -49,7 +49,9 @@ bash airsensor-install.sh
 This downloads the latest v2 branch and enables I²C and SPI. It configures
 SPI0 with `no_miso` so the Enviro+ LCD can use GPIO9. If that overlay was just
 added or GPIO9 is still assigned to SPI0 MISO, the installer enables Airsensor
-to start on the next boot. Reboot after the first install to apply the boot settings.
+to start on the next boot. It asks you to reboot when the SPI0 overlay or
+PMS5003 UART setup still needs to take effect. Otherwise Airsensor restarts
+during installation.
 If the installer flags an existing SPI0 overlay, review that entry before retrying.
 
 The installer uses Raspberry Pi OS's prebuilt SPI package and requires wheels

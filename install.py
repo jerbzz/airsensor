@@ -16,6 +16,8 @@ UNIT = Path("/etc/systemd/system/airsensor.service")
 MODEL = Path("/proc/device-tree/model")
 DEFAULT_CONFIG = Path("config/config.yaml.default")
 BOOT_CONFIGS = (Path("/boot/firmware/config.txt"), Path("/boot/config.txt"))
+PRIMARY_UART = Path("/dev/serial0")
+ACTIVE_CONSOLES = Path("/sys/class/tty/console/active")
 OS_DIST_PACKAGES = Path("/usr/lib/python3/dist-packages")
 # A 32-bit Python can run on a 64-bit kernel.
 IS_64_BIT_PYTHON = sys.maxsize > 2**32
@@ -203,6 +205,14 @@ def configure_hardware(pms5003_uart):
     return configure_spi()
 
 
+def uart_needs_reboot():
+    """Check whether the requested UART is ready on the running system."""
+    if not PRIMARY_UART.exists():
+        return True
+    consoles = ACTIVE_CONSOLES.read_text(encoding="ascii").split()
+    return PRIMARY_UART.name in consoles or PRIMARY_UART.resolve().name in consoles
+
+
 def activate(release, reboot_required=False):
     """Keep the original service file for recovery."""
     print("Installing and enabling the Airsensor service.", flush=True)
@@ -220,7 +230,6 @@ def activate(release, reboot_required=False):
         print("Restarting the Airsensor service.", flush=True)
         subprocess.run(["systemctl", "reset-failed", "airsensor"], check=False)
         run("systemctl", "restart", "airsensor")
-    print("Airsensor installation complete. Please reboot the Pi.", flush=True)
 
 
 def install_release(pms5003_uart, staged_config=None):
@@ -229,7 +238,8 @@ def install_release(pms5003_uart, staged_config=None):
     try:
         build(release, staged_config or CONFIG)
         print("Configuring hardware interfaces.", flush=True)
-        reboot_required = configure_hardware(pms5003_uart)
+        spi_needs_reboot = configure_hardware(pms5003_uart)
+        reboot_required = spi_needs_reboot or (pms5003_uart and uart_needs_reboot())
         if staged_config is not None:
             # A hard link publishes the completed file and fails if settings already exist.
             CONFIG.hardlink_to(staged_config)
@@ -237,7 +247,11 @@ def install_release(pms5003_uart, staged_config=None):
     except BaseException:
         shutil.rmtree(release)
         raise
-    activate(release, reboot_required)
+    activate(release, spi_needs_reboot)
+    message = "Airsensor installation complete."
+    if reboot_required:
+        message += " Please reboot the Pi."
+    print(message, flush=True)
 
 
 def main():

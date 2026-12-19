@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from subprocess import DEVNULL, CalledProcessError
-from unittest.mock import ANY, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 import install
 from src.settings import load_config
@@ -40,6 +40,7 @@ class InstallerTests(unittest.TestCase):
               patch.object(install.shutil, "chown", create=True), patch.object(install, "prepare_system"),
               patch.object(install, "run", side_effect=copy_settings), patch.object(install, "build"),
               patch.object(install, "configure_hardware", return_value=False) as hardware,
+              patch.object(install, "uart_needs_reboot", return_value=False),
               patch.object(install, "activate") as activate):
             install.main()
         activate.assert_called_once_with(ANY, False)
@@ -103,21 +104,19 @@ class InstallerTests(unittest.TestCase):
             self.assertFalse(install.configure_spi())
         self.assertEqual(boot.read_bytes(), configured)
 
-    def test_activation_reports_completion_and_defers_restart_if_needed(self):
-        """Use the same final reboot instruction whether or not the service starts now."""
+    def test_activation_defers_restart_if_needed(self):
+        """Wait for the LCD boot overlay before starting the service."""
         release = self.directory / "candidate"
         for reboot_required in (True, False):
             with (self.subTest(reboot_required=reboot_required),
                   patch.object(install, "UNIT", self.directory / "airsensor.service"),
                   patch.object(install, "CURRENT", self.directory / "current"),
-                  patch.object(Path, "symlink_to"), patch.object(Path, "replace"), patch("builtins.print") as progress,
+                  patch.object(Path, "symlink_to"), patch.object(Path, "replace"),
                   patch.object(install, "run") as run, patch.object(install.subprocess, "run") as command):
                 install.activate(release, reboot_required)
             run.assert_any_call("systemctl", "enable", "airsensor")
             self.assertEqual(call("systemctl", "restart", "airsensor") in run.call_args_list, not reboot_required)
             self.assertEqual(command.call_count, int(not reboot_required))
-            self.assertEqual(progress.call_args,
-                             call("Airsensor installation complete. Please reboot the Pi.", flush=True))
 
     def test_enter_leaves_both_sensors_off(self):
         """Use the shipped defaults when the user accepts both No answers."""
@@ -286,6 +285,48 @@ class InstallerTests(unittest.TestCase):
         activate.assert_not_called()
         self.assertEqual(list(self.directory.glob("release-*")), [previous])
         self.assertFalse(self.config.exists())
+
+
+class RebootTests(unittest.TestCase):
+    """Distinguish boot changes from a service restart during installation."""
+
+    def test_completion_requests_reboot_only_when_hardware_requires_it(self):
+        """A pending UART change still allows the service to start for the other sensors."""
+        cases = (
+            (False, False, False, False),
+            (True, False, False, True),
+            (False, True, True, True),
+            (False, True, False, False),
+        )
+        for spi_pending, pms5003, uart_pending, should_reboot in cases:
+            with (self.subTest(spi=spi_pending, pms5003=pms5003, uart=uart_pending),
+                  tempfile.TemporaryDirectory() as root, patch.object(install, "ROOT", Path(root)),
+                  patch.object(install, "build"), patch.object(install, "configure_hardware", return_value=spi_pending),
+                  patch.object(install, "uart_needs_reboot", return_value=uart_pending) as uart,
+                  patch.object(install, "activate") as activate, patch("builtins.print") as progress):
+                install.install_release(pms5003)
+            activate.assert_called_once_with(ANY, spi_pending)
+            self.assertEqual(uart.call_count, int(pms5003 and not spi_pending))
+            expected = "Airsensor installation complete."
+            if should_reboot:
+                expected += " Please reboot the Pi."
+            self.assertEqual(progress.call_args, call(expected, flush=True))
+
+    def test_uart_reboot_depends_on_live_device_and_console(self):
+        """An already configured UART can be reused without a reboot."""
+        serial = Mock(spec=Path, name="primary_uart")
+        serial.name = "serial0"
+        serial.resolve.return_value = Path("/dev/ttyS0")
+        consoles = Mock(spec=Path)
+        with patch.object(install, "PRIMARY_UART", serial), patch.object(install, "ACTIVE_CONSOLES", consoles):
+            serial.exists.return_value = False
+            self.assertTrue(install.uart_needs_reboot())
+            consoles.read_text.assert_not_called()
+            serial.exists.return_value = True
+            for active, expected in (("tty1 ttyS0", True), ("serial0", True), ("tty1", False)):
+                with self.subTest(active=active):
+                    consoles.read_text.return_value = active
+                    self.assertEqual(install.uart_needs_reboot(), expected)
 
 
 class PackagedDriversTests(unittest.TestCase):
