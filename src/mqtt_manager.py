@@ -60,6 +60,7 @@ class MQTTManager:
         self._publish_lock = Lock()
         # None until the connection callback finishes, then True until the first report.
         self._first_report_pending: bool | None = None
+        self._connection_rejected = False
 
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         self.client.on_connect = self._on_connect
@@ -78,11 +79,15 @@ class MQTTManager:
     def _on_connect(self, client, _userdata, _flags, reason_code, _properties):
         """Restore discovery and keep the device offline until readings are sent."""
         if reason_code.is_failure:
+            with self._publish_lock:
+                self._first_report_pending = None
+                self._connection_rejected = True
             logger.error("MQTT connection rejected: %s", reason_code)
             return
 
         logger.info("Connected to MQTT broker")
         with self._publish_lock:
+            self._connection_rejected = False
             client.publish(self.availability_topic, "offline", retain=True)
             for topic in self.sensor_report.availability_topics:
                 client.publish(f"{self.base_topic}/{topic}", "offline", retain=True)
@@ -98,7 +103,10 @@ class MQTTManager:
     def _on_disconnect(self, _client, _userdata, _flags, reason_code, _properties):
         with self._publish_lock:
             self._first_report_pending = None
-        if reason_code.is_failure:
+            rejected = self._connection_rejected
+            self._connection_rejected = False
+        # Paho closes the socket after a rejected CONNACK. The rejection already has the broker's reason.
+        if reason_code.is_failure and not rejected:
             logger.warning("MQTT disconnected: %s, retrying", reason_code)
 
     def _send_discovery(self):

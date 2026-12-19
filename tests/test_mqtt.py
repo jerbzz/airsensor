@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from paho.mqtt.client import MQTT_ERR_NO_CONN
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.reasoncodes import ReasonCode
 
 from src.mqtt_manager import MQTTManager
 from tests.mqtt_support import BASE_TOPIC, connect_client, make_mqtt, mock_client, published_messages, start_reporting
@@ -281,11 +283,31 @@ class MQTTTests(unittest.TestCase):
         ])
 
     def test_rejected_connection_does_not_announce_online(self):
-        """Rejected credentials must leave the device offline."""
+        """Log the broker's reason once per attempt and leave the device offline."""
         make_mqtt()
-        with self.assertLogs("src.mqtt_manager", level="ERROR"):
-            self.connect(failed=True)
+        disconnect = ReasonCode(PacketTypes.DISCONNECT, "Unspecified error")
+        with self.assertLogs("src.mqtt_manager", level="WARNING") as logs:
+            for _ in range(2):
+                self.connect(failed=True)
+                self.client.on_disconnect(self.client, None, None, disconnect, None)
+        self.assertEqual(logs.output, ["ERROR:src.mqtt_manager:MQTT connection rejected: Not authorized"] * 2)
         self.client.publish.assert_not_called()
+
+    def test_disconnect_without_rejection_still_warns(self):
+        """Keep transport warnings before a CONNACK and after a successful reconnect."""
+        make_mqtt()
+        disconnect = ReasonCode(PacketTypes.DISCONNECT, "Unspecified error")
+        with self.assertLogs("src.mqtt_manager", level="WARNING") as logs:
+            self.client.on_disconnect(self.client, None, None, disconnect, None)
+            self.connect(failed=True)
+            self.client.on_disconnect(self.client, None, None, disconnect, None)
+            self.connect()
+            self.client.on_disconnect(self.client, None, None, disconnect, None)
+        self.assertEqual(logs.output, [
+            "WARNING:src.mqtt_manager:MQTT disconnected: Unspecified error, retrying",
+            "ERROR:src.mqtt_manager:MQTT connection rejected: Not authorized",
+            "WARNING:src.mqtt_manager:MQTT disconnected: Unspecified error, retrying",
+        ])
 
     def test_offline_skips_measurements(self):
         """Skip stale readings during outages."""
