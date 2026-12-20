@@ -47,6 +47,3 @@ mqtt:
     manufacturer: Pimoroni
     model: Enviro+  # Shown in Home Assistant device information.
     identifier: ""  # Empty uses the Raspberry Pi board serial.
-
-logging:
-  enabled: false  # Optional data-file logging is reserved. Journal logging uses general.log_level.

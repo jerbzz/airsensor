@@ -120,7 +120,6 @@ def build(release, config_path):
     shutil.copyfile("requirements.txt", release / "requirements.txt")
     shutil.copyfile("installer/check.py", release / "check.py")
     (release / "config").symlink_to(CONFIG.parent)
-    (release / "logs").symlink_to("/var/log/airsensor")
     release.chmod(0o755)
     env = release / "venv"
     env.mkdir()

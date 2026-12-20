@@ -31,7 +31,6 @@ DEFAULTS = {
             "model": "Enviro+", "identifier": "",
         },
     },
-    "logging": {"enabled": False},
 }
 
 

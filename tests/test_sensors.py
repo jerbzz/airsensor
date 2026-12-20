@@ -124,7 +124,7 @@ class SensorTests(SensorTestCase):
                 driver.get_automatic_self_calibration_enabled.return_value = enabled
                 with self.assertLogs("src.sensors", level="INFO") as logs:
                     sensors.SCD41Sensor(self.config["scd41"])
-                self.assertIn(f"(ASC): {status}", logs.output[-1])
+                self.assertTrue(any(f"(ASC): {status}" in line for line in logs.output))
         driver.set_automatic_self_calibration_enabled.assert_not_called()
         driver.persist_settings.assert_not_called()
 
@@ -223,6 +223,24 @@ class SensorTests(SensorTestCase):
         sample = manager.read_all()["scd41"]
         self.assertEqual((sample.co2, sample.temperature, sample.humidity), (702, 23.5, 48))
 
+    def test_scd41_logs_only_changes_during_settling_and_expiry(self):
+        sensor = sensors.SCD41Sensor(self.config["scd41"])
+        sample = (701, 23.5, 48, 987)
+        self.scd.return_value.measure.return_value = sample
+        with self.assertLogs("src.sensors", level="INFO") as logs:
+            for now in range(5, 170, 5):
+                self.clock.monotonic.return_value = now
+                sensor.read()
+            self.scd.return_value.measure.side_effect = [None, None, None, sample, sample]
+            for now in (174, 175, 176, 180, 181):
+                self.clock.monotonic.return_value = now
+                sensor.read()
+        self.assertEqual(logs.output, [
+            "WARNING:src.sensors:SCD41 measurement expired after 10s",
+            "INFO:src.sensors:SCD41 measurements resumed",
+            "INFO:src.sensors:SCD41 thermal settling complete",
+        ])
+
     def test_scd41_watchdog_is_renewed_by_fresh_measurements(self):
         """Expire the cache and use the watchdog's configured duration in the error."""
         sensor = sensors.SCD41Sensor(self.config["scd41"])
@@ -283,6 +301,19 @@ class PMS5003Tests(SensorTestCase):
         self.assertEqual(sensor.read().acquired_at, 240)
         pin = driver._pin_enable
         self.assertEqual(driver.set_pin.call_args_list, [call(pin, False), call(pin, True), call(pin, False)])
+
+    def test_pm_waiting_polls_are_quiet(self):
+        with self.assertLogs("src.sensors", level="DEBUG") as logs:
+            sensor = sensors.PMS5003Sensor(self.config["pms5003"])
+            for second in (0, 10, 29, 30, 60, 209, 210, 239):
+                self.clock.monotonic.return_value = second
+                sensor.read()
+        self.assertEqual([r.getMessage() for r in logs.records], [
+            "PMS5003 warming up for 30s",
+            "PMS5003 reading a fresh frame",
+            "PMS5003 sleeping for 180s",
+            "PMS5003 waking, warming up for 30s",
+        ])
 
     def test_timeout_closes_port_and_retry_warms_up_again(self):
         """A replacement driver needs a complete warm-up after the retry delay."""

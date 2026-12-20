@@ -13,7 +13,6 @@ WorkingDirectory=/opt/airsensor-v2/current
 ExecStart=/opt/airsensor-v2/current/venv/bin/python -u src/main.py
 Restart=on-failure
 RestartSec=10
-LogsDirectory=airsensor
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

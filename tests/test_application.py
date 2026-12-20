@@ -1,5 +1,6 @@
 """Check handover of partial measurements between application components."""
 
+import logging
 import sys
 from concurrent.futures import Future
 from contextlib import ExitStack, redirect_stdout
@@ -49,6 +50,16 @@ class ApplicationTests(SensorTestCase):
         self.app.display.close = Mock()
         self.app.mqtt = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
+
+    def test_logging_uses_stdout_only_at_the_configured_level(self):
+        """Use an isolated root logger so the test runner keeps its own handlers."""
+        root = logging.RootLogger(logging.WARNING)
+        with patch.object(logging, "root", root), redirect_stdout(StringIO()) as output:
+            self.main.setup_logging("INFO")
+            self.assertEqual(len(root.handlers), 1)
+            root.debug("hidden")
+            root.info("ready")
+        self.assertEqual(output.getvalue(), "root - INFO - ready\n")
 
     def test_entry_point_registers_shutdown_handlers(self):
         """Both service stop and Ctrl+C request a graceful stop."""
@@ -321,6 +332,43 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(reports, [None, fresh, None])
         self.assertEqual(self.app.display.update.call_args.args[0]["pms5003"], fresh)
         self.assertEqual(self.app.sensors.read_particles.call_count, 3)
+
+    def test_overdue_read_warns_once_and_resets_after_completion(self):
+        """Measure time since submission, independently of the polling interval."""
+        first, second = Future(), Future()
+        executor = Mock()
+        executor.submit.side_effect = [first, second]
+        with patch.object(self.main, "time") as clock:
+            clock.monotonic.return_value = 0
+            schedule = self.main.SamplingSchedule("Environment", Mock(), interval=1, warn_after=5)
+        with self.assertNoLogs(self.main.logger, level="INFO"):
+            schedule.poll(executor, 0)
+            schedule.poll(executor, 4.9)
+        with self.assertLogs(self.main.logger, level="INFO") as logs:
+            for now in (5, 6, 7):
+                schedule.poll(executor, now)
+            first.set_result({})
+            self.assertEqual(schedule.poll(executor, 8), {})
+            schedule.poll(executor, 13)
+        self.assertEqual([(r.levelname, r.getMessage()) for r in logs.records], [
+            ("WARNING", "Environment read pending for 5.0s"),
+            ("INFO", "Environment read completed after 8.0s"),
+            ("WARNING", "Environment read pending for 5.0s"),
+        ])
+        self.assertEqual(executor.submit.call_count, 2)
+
+    def test_pending_groups_warn_independently_before_any_results(self):
+        self.app.sensors = self.configured_manager(fast_inputs=True)
+        self.app.sensors.read_inputs = Mock(return_value=Future())
+        self.app.sensors.read_environment = Mock(return_value=Future())
+        self.app.sensors.read_particles = Mock(return_value=Future())
+        with self.assertLogs(self.main.logger, level="WARNING") as logs:
+            self.run_at(range(31))
+        self.assertEqual([r.getMessage() for r in logs.records], [
+            "Light and proximity read pending for 1.0s",
+            "Environment read pending for 5.0s",
+            "PMS5003 read pending for 10.0s",
+        ])
 
     def test_stalled_environment_expires_board_then_scd41_and_recovers(self):
         """A pending worker must not keep either cached sample alive."""

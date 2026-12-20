@@ -83,9 +83,6 @@ class DisplayManager:
     def _initialise(self):
         """Initialise the display"""
         try:
-
-            logger.info("Initialising ST7735 display...")
-
             self.disp = ST7735(
                 port=0,
                 cs=1,
@@ -106,7 +103,9 @@ class DisplayManager:
             self._load_fonts()
             self._show_startup()
 
-            logger.info("Display initialised")
+            logger.info("ST7735 display initialised with screens %s", ", ".join(self.screens) or "disabled")
+            if len(self.screens) > 1:
+                logger.debug("Rotating LCD every %ss", self.config["cycle_time"])
 
         except Exception as e:
             logger.error("Failed to initialise display: %s", e)
@@ -224,10 +223,14 @@ class DisplayManager:
     def hand_withdrawn(self, proximity: int | None) -> bool:
         """Hold on approach and advance only on a confirmed withdrawal."""
         if proximity is None:
-            self.hand_near = False  # Resume automatic rotation after a sensor fault.
-        elif proximity > self.PROXIMITY_NEAR:
+            if self.hand_near:
+                logger.debug("Proximity unavailable, releasing screen hold")
+                self.hand_near = False
+        elif not self.hand_near and proximity > self.PROXIMITY_NEAR:
+            logger.debug("Hand detected, holding screen")
             self.hand_near = True
         elif self.hand_near and proximity < self.PROXIMITY_FAR:
+            logger.debug("Hand withdrawn, advancing screen")
             self.hand_near = False
             return True
         return False

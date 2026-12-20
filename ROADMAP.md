@@ -302,14 +302,42 @@ driver imports unresolved on Windows. Confirm timing on the Pi in 5.5j.
 
 ### 5.5h — Decide logging and stale-reading behaviour
 
-- [ ] **Logging.** Compare journal-only diagnostics with a rotating local file.
-  Account for the existing log path, troubleshooting instructions and reserved
-  YAML switch. Agree the storage policy before changing handlers.
+#### 5.5h.1a — Use the systemd journal
+
+- [x] Send diagnostics to stdout and let the journal manage retention. Keep
+  the startup version and default WARNING level. Remove the file handler,
+  installer log link and service log directory directive. Retire the unused
+  YAML switch in the defaults and example. Accept older settings and leave
+  historical logs alone.
+- [x] Update troubleshooting instructions and test logging setup and installer links.
+
+#### 5.5h.1b — Improve diagnostic coverage
+
+- [x] Consolidate startup messages. At INFO record driver initialisation and
+  retries that succeed, SCD41 settling and the first MQTT report per connection.
+- [x] At DEBUG explain sensor timing, compensation, PM sleep and wake, gestures
+  and MQTT activity. Include driver tracebacks for debugging. Keep credentials
+  out of logs and avoid messages on every poll.
+
+#### 5.5h.1c — Report silent sampling delays
+
+- [x] Warn once when an outstanding read takes too long and report completion
+  at INFO. Cover the first read, SCD41 expiry and recovery. Keep normal sleep,
+  warm-up and settling quiet. Preserve sampling and reporting intervals.
+
+**Verified locally.** All 166 tests passed. Pending reads warn once after
+1 second for fast inputs, 5 seconds for the environment and 10 seconds for
+PM. These warnings do not cancel reads. All four add-on combinations produced
+15 reports in 290 simulated seconds without warnings. Pylint stayed at 9.43/10
+with Pi driver imports unresolved on Windows. In 5.5j confirm journal output,
+retention and the delay thresholds on the Pi.
+
+#### 5.5h.2 and 5.5h.3 — Missing readings and PM reconnection
+
 - [ ] **MQTT.** Reproduce a valid onboard reading followed by a failure while
   connected, and a PM frame pending across reconnect. Inspect broker messages
   and Home Assistant history. Agree when to clear or retain the previous value.
-- **Verify** each decision separately. Check log retention and startup messages,
-  healthy neighbouring measurements, fresh state before online availability
+- **Verify** healthy neighbouring measurements, fresh state before online availability
   and continued sensing and LCD updates without a broker.
 
 ### 5.5i — Standardise imports and the entry point

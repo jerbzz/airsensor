@@ -352,12 +352,28 @@ sudo systemctl status airsensor --no-pager
 sudo journalctl -u airsensor -n 50 --no-pager
 ```
 
+### Diagnostic logging
+
+The service writes to the systemd journal. The Pi's journal settings control
+retention and whether messages survive a reboot. A manual run writes to the
+terminal. Existing log files under `/var/log/airsensor/` are left untouched.
+
+Set `general.log_level` in the installed configuration and restart the service
+to change verbosity. The old `logging.enabled` setting has no effect.
+
+- `WARNING` (default) shows faults and errors. Startup always prints the version.
+- `INFO` adds measurements, driver initialisation and recovery messages.
+- `DEBUG` adds driver tracebacks, PM timing, gesture and MQTT diagnostics.
+
+Review recent messages with `sudo journalctl -u airsensor --since "2 hours ago"`.
+Return to `WARNING` after troubleshooting to limit log volume.
+
 ### Optional development checkout on the Pi
 
 For frequent Python changes, run the same service from a Git checkout.
 First let the normal v2 installer finish and verify that the service works.
 The [systemd override](installer/development.conf) changes only the entry
-point. It keeps the installed virtual environment, settings, logs and
+point. It keeps the installed virtual environment, settings and
 `airsensor` service account. Only trusted users should edit the checkout
 because its code can read the MQTT credentials.
 
@@ -438,7 +454,7 @@ python -m unittest discover -s tests -v
 
 ## Support
 
-- Check logs: `/var/log/airsensor/co2_monitor.log`
+- Follow service messages with `sudo journalctl -u airsensor -f`.
 - Pimoroni support: https://forums.pimoroni.com/
 - SCD41 info: https://github.com/pimoroni/scd4x-python
 

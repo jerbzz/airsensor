@@ -30,9 +30,14 @@ class SettingsTests(TestCase):
         self.assertEqual(config, load_config(template))
         self.assertEqual(config["mqtt"]["base_topic"], "")
         self.assertEqual(config["pms5003"]["serialport"], "/dev/serial0")
-        for section in ("mqtt", "scd41", "pms5003", "logging"):
+        for section in ("mqtt", "scd41", "pms5003"):
             self.assertIs(config[section]["enabled"], False)
         self.assertIs(config["display"]["enabled"], True)
+
+    def test_legacy_logging_switch_is_accepted(self):
+        self.assertNotIn("logging", self.load("{}"))
+        config = self.load("logging: {enabled: true}")
+        self.assertEqual(config["general"]["log_level"], "WARNING")
 
     def test_full_example_lists_every_default(self):
         """Compare the example before merging so an omitted setting fails the test."""

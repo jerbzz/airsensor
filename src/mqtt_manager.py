@@ -71,6 +71,7 @@ class MQTTManager:
             self.client.username_pw_set(settings["username"], settings["password"])
 
         self.client.reconnect_delay_set(min_delay=1, max_delay=120)
+        logger.debug("Starting MQTT connection")
         self.client.connect_async(settings["broker"], settings["port"])
         self.client.loop_start()
 
@@ -164,20 +165,24 @@ class MQTTManager:
 
             try:
                 values, availability = self.sensor_report.prepare(data)
+                count = 0
                 for sensor, value in values.items():
                     topic = f"{self.base_topic}/{sensor.key}"
                     will_be_online = availability.get(sensor.availability, self._first_report_pending)
                     if value is not None:
                         self._publish_current(topic, value)
+                        count += 1
                     elif will_be_online:
                         # Clear missing values before HA can display a previous one.
                         self._publish_current(topic, "None")
                 for topic, ready in availability.items():
                     self._publish_current(f"{self.base_topic}/{topic}", "online" if ready else "offline", retain=True)
-                if self._first_report_pending and any(value is not None for value in values.values()):
+                logger.debug("Queued %d MQTT measurements", count)
+                if self._first_report_pending and count:
                     # QoS 0 keeps a queued online announcement from replaying on a later connection.
                     self._publish_current(self.availability_topic, "online", retain=True)
                     self._first_report_pending = False
+                    logger.info("First MQTT report and online status queued")
             except Exception as exc:
                 logger.error("Error publishing to MQTT: %s", exc)
 

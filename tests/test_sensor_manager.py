@@ -21,11 +21,20 @@ class ManagedSensorTests(SensorTestCase):
                 self.assertIsNone(sensor.read())
                 self.assertEqual(factory.call_count, 1 if now < 60 else 2)
         self.assertEqual(len(logs.records), 2)
+        self.assertFalse(logs.records[0].exc_info)
         self.clock.monotonic.return_value = 120
-        self.assertEqual(sensor.read(), 0)
-        self.assertEqual(sensor.read(), 0)
+        with self.assertLogs("src.sensors", level="INFO") as recovery:
+            self.assertEqual(sensor.read(), 0)
+            self.assertEqual(sensor.read(), 0)
+        self.assertEqual(recovery.output, ["INFO:src.sensors:example reinitialised"])
         self.assertEqual(factory.call_count, 3)
         self.clock.sleep.assert_not_called()
+
+    def test_debug_includes_driver_traceback(self):
+        factory = Mock(side_effect=OSError("missing"))
+        with self.assertLogs("src.sensors", level="DEBUG") as logs:
+            sensors.ManagedSensor("example", factory)
+        self.assertIs(logs.records[0].exc_info[0], OSError)
 
     def test_waiting_for_a_sample_keeps_the_driver_initialised(self):
         driver = Mock()

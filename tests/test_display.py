@@ -153,8 +153,10 @@ class DisplayTests(unittest.TestCase):
     def test_one_advance_per_withdrawal(self):
         """Ignore a held hand and readings between the two thresholds."""
         values = [0, 1600, 1800, 1400, 600, 300, 0, 1600, 0]
-        turns = [i for i, value in enumerate(values) if self.display.hand_withdrawn(value)]
+        with self.assertLogs(self.lcd.logger, level="DEBUG") as logs:
+            turns = [i for i, value in enumerate(values) if self.display.hand_withdrawn(value)]
         self.assertEqual(turns, [5, 8])
+        self.assertEqual(len(logs.records), 4)  # Two approaches and two withdrawals.
 
     def test_failed_proximity_read_cancels_hold_without_a_gesture(self):
         """Automatic rotation must remain usable if the light sensor fails."""

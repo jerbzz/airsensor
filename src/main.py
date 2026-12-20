@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from display import DisplayManager
 from mqtt_manager import MQTTManager, MQTTSetupError
 from reporting import SensorReport
-from sensors import Readings, SensorManager, current_readings
+from sensors import BOARD_VALID_SECONDS, INPUT_VALID_SECONDS, Readings, SensorManager, current_readings
 from settings import ConfigError, load_config
 from version import software_version
 
@@ -33,7 +33,11 @@ def next_deadline(previous: float, interval: float, now: float) -> float:
 class SamplingSchedule:
     """Keep at most one read in flight for a group of sensors."""
 
-    def __init__(self, read: Callable, interval: float):
+    def __init__(self, name: str, read: Callable, interval: float, warn_after: float):
+        self.name = name
+        self.warn_after = warn_after
+        self.warned = False
+        self.submitted_at = 0.0
         self.read = read
         self.interval = interval
         self.next_read = time.monotonic()
@@ -42,10 +46,22 @@ class SamplingSchedule:
     def poll(self, executor: Executor, now: float):
         """Return a completed sample once, without waiting for hardware."""
         sample = None
-        if self.pending is not None and self.pending.done():
+        if self.pending is not None:
+            elapsed = now - self.submitted_at
+            if not self.pending.done():
+                if not self.warned and elapsed >= self.warn_after:
+                    logger.warning("%s read pending for %.1fs", self.name, elapsed)
+                    self.warned = True
+                return None
+
             sample = self.pending.result()
             self.pending = None
-        if self.pending is None and now >= self.next_read:
+            if self.warned:
+                logger.info("%s read completed after %.1fs", self.name, elapsed)
+                self.warned = False
+
+        if now >= self.next_read:
+            self.submitted_at = now
             self.pending = executor.submit(self.read)
             self.next_read = next_deadline(self.next_read, self.interval, now)
         return sample
@@ -56,6 +72,7 @@ class Airsensor:
 
     INPUT_INTERVAL = 0.1
     ENVIRONMENT_INTERVAL = 1.0
+    PM_READ_WARNING_SECONDS = 10
 
     def __init__(self, config: dict):
         self.config = config
@@ -81,10 +98,8 @@ class Airsensor:
         try:
             display_settings = self.config["display"]
             if display_settings["enabled"]:
-                logger.info("Initialising display...")
                 self.display = DisplayManager(display_settings)
 
-            logger.info("Initialising sensors...")
             scd41 = self.config["scd41"]
             pms5003 = self.config["pms5003"]
             self.sensors = SensorManager(
@@ -96,14 +111,13 @@ class Airsensor:
 
             mqtt = self.config["mqtt"]
             if mqtt["enabled"]:
-                logger.info("Initialising MQTT...")
                 report = SensorReport(scd41_enabled=scd41["enabled"], pms5003_enabled=pms5003["enabled"])
                 try:
                     self.mqtt = MQTTManager(mqtt, report, version)
                 except MQTTSetupError as error:
                     logger.warning("MQTT disabled: %s", error)
 
-            logger.info("Initialisation complete!")
+            logger.info("Initialisation complete")
 
         except BaseException:
             self.stop(raise_errors=False)
@@ -111,8 +125,7 @@ class Airsensor:
 
     def run(self):
         """Finish any active read before closing the hardware."""
-        logger.info("Reporting every %ss, rotating the LCD every %ss",
-                    self.update_interval, self.config["display"]["cycle_time"])
+        logger.info("Reporting every %ss", self.update_interval)
         try:
             with ThreadPoolExecutor(max_workers=2) as executor:
                 self._run_loop(executor)
@@ -125,11 +138,14 @@ class Airsensor:
 
     def _run_loop(self, executor: Executor):
         """Refresh the LCD independently of rotation, serial reads and reporting."""
-        readings = SamplingSchedule(self.sensors.read_environment, self.ENVIRONMENT_INTERVAL)
-        particles = SamplingSchedule(self.sensors.read_particles, self.update_interval)
+        readings = SamplingSchedule("Environment", self.sensors.read_environment,
+                                    self.ENVIRONMENT_INTERVAL, BOARD_VALID_SECONDS)
+        particles = SamplingSchedule("PMS5003", self.sensors.read_particles,
+                                     self.update_interval, self.PM_READ_WARNING_SECONDS)
         inputs = None
         if self.sensors.inputs:
-            inputs = SamplingSchedule(self.sensors.read_inputs, self.INPUT_INTERVAL)
+            inputs = SamplingSchedule("Light and proximity", self.sensors.read_inputs,
+                                      self.INPUT_INTERVAL, INPUT_VALID_SECONDS)
 
         latest: Readings = {}
         latest_inputs = None
@@ -226,17 +242,8 @@ class Airsensor:
 
 
 def setup_logging(level: str):
-    """Send diagnostics to the local log file and stdout."""
-    Path("logs").mkdir(exist_ok=True)
-
-    logging.basicConfig(
-        level=level,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        handlers=[
-            logging.FileHandler('logs/co2_monitor.log'),
-            logging.StreamHandler(sys.stdout)
-        ]
-    )
+    """Send diagnostics to stdout for the journal or an interactive terminal."""
+    logging.basicConfig(level=level, format="%(name)s - %(levelname)s - %(message)s", stream=sys.stdout)
 
 
 def main():
@@ -256,7 +263,7 @@ def main():
         app.initialise()
         app.run()
     except Exception as e:
-        logger.error(f"Fatal error: {e}", exc_info=True)
+        logger.exception("Fatal error: %s", e)
         sys.exit(1)
 
 

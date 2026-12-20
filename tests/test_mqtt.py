@@ -249,6 +249,18 @@ class MQTTTests(unittest.TestCase):
         self.assertLess(messages.index(call(f"{BASE_TOPIC}/pm25", 0)),
                         messages.index(call(f"{BASE_TOPIC}/pms5003/availability", "online", retain=True)))
 
+    def test_online_status_logged_once_per_connection_with_measurements(self):
+        manager = make_mqtt()
+        with self.assertLogs("src.mqtt_manager", level="INFO") as logs:
+            for _ in range(2):
+                self.connect()
+                self.publish(manager)
+                self.publish(manager, enviro=sensors.EnviroData(lux=0))
+                self.publish(manager, enviro=sensors.EnviroData(lux=1))
+        self.assertEqual([r.getMessage() for r in logs.records], [
+            "Connected to MQTT broker", "First MQTT report and online status queued",
+        ] * 2)
+
     def test_failed_publish_leaves_first_report_pending(self):
         """Retry on the next report if the network drops before the batch is sent."""
         manager = make_mqtt(scd=False, pm=False)

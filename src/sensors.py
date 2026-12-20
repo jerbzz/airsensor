@@ -95,12 +95,16 @@ class ManagedSensor:
             self._sensor = self.sensor_factory()
         except Exception as exc:
             self._failed("initialise", exc)
+        else:
+            logger.info("%s %s", self.name, "reinitialised" if self.retry_at else "initialised")
+            self.retry_at = 0
 
     def _failed(self, operation: str, exc: Exception):
         self.close()
         self.retry_at = time.monotonic() + self.RETRY_SECONDS
         logger.warning("Failed to %s %s: %s. Retrying in %ds",
-                       operation, self.name, exc, self.RETRY_SECONDS)
+                       operation, self.name, exc, self.RETRY_SECONDS,
+                       exc_info=logger.isEnabledFor(logging.DEBUG))
 
     @property
     def initialised(self) -> bool:
@@ -110,6 +114,7 @@ class ManagedSensor:
     def _ensure_driver(self) -> bool:
         """Retry a failed driver on the first read at or after its deadline."""
         if not self.initialised and time.monotonic() >= self.retry_at:
+            logger.debug("Retrying %s initialisation", self.name)
             self._initialise()
         return self.initialised
 
@@ -156,6 +161,7 @@ class SCD41Sensor:
 
         temperature_offset = config["temperature_offset"]
         self.latest = None
+        self.expired = False
         self.last_pressure = None
         self.sensor = SCD4X(quiet=False)
         try:
@@ -164,11 +170,13 @@ class SCD41Sensor:
             time.sleep(0.001)
             self.sensor.set_altitude(config["altitude"])
             time.sleep(0.001)
+            logger.debug("SCD41 temperature offset %s°C, altitude %sm", temperature_offset, config["altitude"])
             self._log_asc()
             self.sensor.start_periodic_measurement()
             started_at = time.monotonic()
             self.measurement_deadline = started_at + self.MEASUREMENT_TIMEOUT_SECONDS
             self.settled_at = started_at + self.SETTLING_SECONDS
+            logger.info("SCD41 periodic measurement started, settling for %ds", self.SETTLING_SECONDS)
         except Exception:
             self.sensor.bus.close()
             raise
@@ -192,16 +200,29 @@ class SCD41Sensor:
                 self.sensor.set_ambient_pressure(pressure_hpa)
                 time.sleep(0.001)
                 self.last_pressure = pressure_hpa
+                logger.debug("SCD41 ambient pressure updated to %d hPa", pressure_hpa)
 
         sample = self.sensor.measure(blocking=False)
         now = time.monotonic()
         if sample is None:
             if now >= self.measurement_deadline:
                 raise TimeoutError(f"No new SCD41 measurement for {self.MEASUREMENT_TIMEOUT_SECONDS} seconds")
-            return self.latest if self.latest and self.latest.is_current(now) else None
+            if self.latest is not None and not self.latest.is_current(now):
+                logger.warning("SCD41 measurement expired after %ds", SCD41_VALID_SECONDS)
+                self.latest = None
+                self.expired = True
+            return self.latest
 
         co2, temperature, humidity, _ = sample
-        settled = now >= self.settled_at
+        if self.expired:
+            logger.info("SCD41 measurements resumed")
+            self.expired = False
+        elif self.latest is None:
+            logger.debug("First SCD41 CO2 measurement received")
+        if self.settled_at is not None and now >= self.settled_at:
+            logger.info("SCD41 thermal settling complete")
+            self.settled_at = None
+        settled = self.settled_at is None
         self.latest = SCD41Data(
             co2=int(co2),
             temperature=temperature if settled else None,
@@ -234,6 +255,7 @@ class PMS5003Sensor:
         self.enable_pin = self.driver._pin_enable
         self.wake_at = None
         self.ready_at = time.monotonic() + self.warmup_seconds
+        logger.debug("PMS5003 warming up for %ss", self.warmup_seconds)
 
     def read(self) -> PMS5003Data | None:
         """Wait for sleep and warm-up deadlines without pausing the application."""
@@ -244,11 +266,13 @@ class PMS5003Sensor:
             self.driver.set_pin(self.enable_pin, True)
             self.wake_at = None
             self.ready_at = now + self.warmup_seconds
+            logger.debug("PMS5003 waking, warming up for %ss", self.warmup_seconds)
 
         if now < self.ready_at:
             return None
 
         # Discard earlier cycles and warm-up frames before the driver validates the next frame.
+        logger.debug("PMS5003 reading a fresh frame")
         self.port.reset_input_buffer()
         frame = self.driver.read()
         sample = PMS5003Data(
@@ -260,6 +284,7 @@ class PMS5003Sensor:
         if self.sleep_enabled:
             self.driver.set_pin(self.enable_pin, False)
             self.wake_at = time.monotonic() + self.sleep_seconds
+            logger.debug("PMS5003 sleeping for %ss", self.sleep_seconds)
         return sample
 
     def close(self):

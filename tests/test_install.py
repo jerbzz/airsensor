@@ -221,9 +221,10 @@ class InstallerTests(unittest.TestCase):
         """Resolve Airsensor's requirements and run its preflight as the service account."""
         release = self.directory / "candidate"
         release.mkdir()
-        with (patch.object(Path, "symlink_to"), patch.object(install.shutil, "chown", create=True),
+        with (patch.object(Path, "symlink_to") as link, patch.object(install.shutil, "chown", create=True),
               patch.object(install, "expose_packaged_drivers") as expose, patch.object(install, "run") as run):
             install.build(release, self.config)
+        link.assert_called_once_with(install.CONFIG.parent)
         env = release / "venv"
         expose.assert_called_once_with(env)
         python = env / "bin/python"
