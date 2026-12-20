@@ -160,7 +160,8 @@ class MQTTTests(unittest.TestCase):
         for topic in topics:
             self.client.publish.assert_any_call(f"{BASE_TOPIC}/{topic}", "offline", retain=True)
         report = self.publish(manager, enviro=sensors.EnviroData(temperature=20),
-                              scd41=sensors.SCD41Data(700, 22, 50, 1000), pms5003=sensors.PMS5003Data(pm25=5))
+                              scd41=sensors.SCD41Data(700, 22, 50, 1000),
+                              pms5003=sensors.PMS5003Data(acquired_at=0, pm25=5))
         self.assertEqual({topic: report[topic] for topic in topics}, dict.fromkeys(topics, "offline"))
         self.assertEqual(report["temperature"], 20)
         self.assertNotIn("co2", report)
@@ -244,10 +245,33 @@ class MQTTTests(unittest.TestCase):
         self.assertNotIn("pms5003/availability", report)
         self.assertEqual(self.client.publish.call_args_list[-1], online)
 
-        self.publish(manager, pms5003=sensors.PMS5003Data(pm1=0, pm25=0, pm10=0))
+        self.publish(manager, pms5003=sensors.PMS5003Data(acquired_at=0, pm1=0, pm25=0, pm10=0))
         messages = self.client.publish.call_args_list
         self.assertLess(messages.index(call(f"{BASE_TOPIC}/pm25", 0)),
                         messages.index(call(f"{BASE_TOPIC}/pms5003/availability", "online", retain=True)))
+
+    def test_reconnect_requires_a_new_pm_frame_even_after_other_sensors_report(self):
+        manager = make_mqtt()
+        self.connect()
+        pending = sensors.PMS5003Data(pm25=7, acquired_at=9)
+        with patch("src.mqtt_manager.monotonic", return_value=10):
+            self.connect()
+        data = {"enviro": sensors.EnviroData(lux=18), "pms5003": pending}
+        self.client.publish.reset_mock()
+        manager.publish_data(data)
+        self.assertIs(data["pms5003"], pending)
+        report = published_messages(self.client)
+        self.assertEqual(report["lux"], 18)
+        self.assertEqual(report["availability"], "online")
+        self.assertNotIn("pm25", report)
+        self.assertNotIn("pms5003/availability", report)
+        for old in (pending, sensors.PMS5003Data(pm25=7)):
+            report = self.publish(manager, pms5003=old)
+            self.assertNotIn("pm25", report)
+            self.assertNotIn("pms5003/availability", report)
+        report = self.publish(manager, pms5003=sensors.PMS5003Data(pm25=0, acquired_at=10))
+        self.assertEqual(report["pm25"], 0)
+        self.assertEqual(report["pms5003/availability"], "online")
 
     def test_online_status_logged_once_per_connection_with_measurements(self):
         manager = make_mqtt()
@@ -366,7 +390,7 @@ class MQTTTests(unittest.TestCase):
         env = sensors.EnviroData(temperature=-3.456, humidity=48.327, pressure=1001.784,
                                  lux=18.123, oxidising=1000.123, reducing=2000.678, nh3=3000.456)
         scd = sensors.SCD41Data(co2=701, temperature=21.876, humidity=50.234, acquired_at=987)
-        pm = sensors.PMS5003Data(pm1=0, pm25=7, pm10=12)
+        pm = sensors.PMS5003Data(acquired_at=0, pm1=0, pm25=7, pm10=12)
         for enabled in (False, True):
             with self.subTest(scd41=enabled):
                 manager = make_mqtt(scd=enabled)
@@ -388,7 +412,7 @@ class MQTTTests(unittest.TestCase):
         """Distinguish clean air from missing measurements."""
         manager = make_mqtt()
         self.connect()
-        manager.publish_data({"pms5003": sensors.PMS5003Data(pm1=0, pm25=0, pm10=0)})
+        manager.publish_data({"pms5003": sensors.PMS5003Data(acquired_at=0, pm1=0, pm25=0, pm10=0)})
         for key in ("pm1", "pm25", "pm10"):
             self.client.publish.assert_any_call(f"{BASE_TOPIC}/{key}", 0)
 
@@ -451,13 +475,13 @@ class MQTTTests(unittest.TestCase):
                 self.assertEqual(messages["humidity"], 0)
                 self.assertEqual(messages["lux"], 0)
 
-    def test_invalid_light_is_omitted(self):
-        """Skip missing and non-finite values while continuing to publish gas readings."""
+    def test_invalid_light_is_cleared_on_every_report(self):
+        """Clear missing and non-finite values while continuing to publish gas readings."""
         manager = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         for lux in (None, float("nan"), float("inf"), float("-inf")):
             with self.subTest(lux=lux):
                 messages = self.publish(manager, enviro=sensors.EnviroData(lux=lux, oxidising=1000))
-                self.assertNotIn("lux", messages)
+                self.assertEqual(messages["lux"], "None")
                 self.assertEqual(messages["oxi"], 1000)
 
     def test_partial_readings_keep_valid_measurements(self):
@@ -467,14 +491,14 @@ class MQTTTests(unittest.TestCase):
             ("enviro", sensors.EnviroData(temperature=20), "humidity", "temperature", 20),
             ("enviro", sensors.EnviroData(oxidising=1000, nh3=3000), "red", "nh3", 3000),
             ("scd41", SimpleNamespace(co2=701, temperature=None, humidity=48), "temperature", "humidity", 48),
-            ("pms5003", sensors.PMS5003Data(pm1=None, pm25=7, pm10=12), "pm1", "pm10", 12),
-            ("pms5003", sensors.PMS5003Data(pm1=0, pm25=None, pm10=12), "pm25", "pm1", 0),
+            ("pms5003", sensors.PMS5003Data(acquired_at=0, pm1=None, pm25=7, pm10=12), "pm1", "pm10", 12),
+            ("pms5003", sensors.PMS5003Data(acquired_at=0, pm1=0, pm25=None, pm10=12), "pm25", "pm1", 0),
         ]
         for source, reading, missing, valid, expected in cases:
             with self.subTest(source=source, missing=missing):
                 manager = start_reporting(make_mqtt(scd=source == "scd41"), self.client, sensors.EnviroData(lux=0))
                 messages = self.publish(manager, **{source: reading})
-                if source == "pms5003":
+                if source in ("enviro", "pms5003"):
                     self.assertEqual(messages[missing], "None")
                 else:
                     self.assertNotIn(missing, messages)
@@ -486,7 +510,7 @@ class MQTTTests(unittest.TestCase):
         self.connect()
         warming = self.publish(manager)
         self.assertNotIn("pms5003/availability", warming)
-        invalid = self.publish(manager, pms5003=sensors.PMS5003Data(pm25=float("inf")),
+        invalid = self.publish(manager, pms5003=sensors.PMS5003Data(acquired_at=0, pm25=float("inf")),
                                scd41=SimpleNamespace(co2=None, temperature=float("nan"), humidity=None))
         self.assertEqual(invalid["pms5003/availability"], "offline")
         self.assertEqual(invalid["scd41/availability"], "offline")

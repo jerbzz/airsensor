@@ -180,6 +180,17 @@ With the SCD41 enabled, Home Assistant shows its temperature and humidity as
 the primary readings and the onboard BME280 readings under Diagnostics.
 With the SCD41 disabled, the BME280 supplies the primary readings.
 
+**Missing readings and reconnections**
+
+If an onboard measurement is missing or invalid, Airsensor sends the text
+`None` on its state topic at each affected report. Home Assistant shows
+`unknown` until a valid reading arrives. Other measurements continue normally.
+
+Each time MQTT connects, PM entities stay unavailable until Airsensor reports
+a frame acquired during that connection. If the PMS5003 is asleep, this can
+take several minutes. The LCD keeps showing the last frame and its age, and
+local measurement logging continues independently of MQTT.
+
 **MQTT Broker Setup:**
 
 The `broker` address is your **MQTT broker**, which could be:

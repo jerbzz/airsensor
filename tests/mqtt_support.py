@@ -16,6 +16,8 @@ BASE_TOPIC = "test/airsensor"
 
 def mock_client(test):
     """Replace the network client until this test finishes."""
+    # Simulated sensor clocks start at zero, as does the first MQTT connection.
+    test.enterContext(patch("src.mqtt_manager.monotonic", return_value=0))
     client = test.enterContext(patch("src.mqtt_manager.mqtt.Client", autospec=True)).return_value
     client.is_connected.return_value = True
     client.publish.return_value.rc = MQTT_ERR_SUCCESS

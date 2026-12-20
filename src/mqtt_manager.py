@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from re import fullmatch
 from threading import Lock
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
@@ -58,6 +59,7 @@ class MQTTManager:
             logger.warning("MQTT discovery disabled: Pi serial unavailable. Set mqtt.device.identifier.")
         self.availability_topic = f"{self.base_topic}/availability"
         self._publish_lock = Lock()
+        self._connected_at = 0.0
         # None until the connection callback finishes, then True until the first report.
         self._first_report_pending: bool | None = None
         self._connection_rejected = False
@@ -87,6 +89,7 @@ class MQTTManager:
         logger.info("Connected to MQTT broker")
         with self._publish_lock:
             self._connection_rejected = False
+            self._connected_at = monotonic()
             client.publish(self.availability_topic, "offline", retain=True)
             for topic in self.sensor_report.availability_topics:
                 client.publish(f"{self.base_topic}/{topic}", "offline", retain=True)
@@ -164,16 +167,22 @@ class MQTTManager:
                 return
 
             try:
+                pm = data.get("pms5003")
+                if pm is not None and (pm.acquired_at is None or pm.acquired_at < self._connected_at):
+                    # Omit the old frame just as we do during sleep. Leave local readings intact.
+                    logger.debug("Waiting for a PMS5003 frame from this MQTT connection")
+                    data = data.copy()
+                    del data["pms5003"]
+
                 values, availability = self.sensor_report.prepare(data)
                 count = 0
                 for sensor, value in values.items():
                     topic = f"{self.base_topic}/{sensor.key}"
-                    will_be_online = availability.get(sensor.availability, self._first_report_pending)
                     if value is not None:
                         self._publish_current(topic, value)
                         count += 1
-                    elif will_be_online:
-                        # Clear missing values before HA can display a previous one.
+                    elif sensor.availability is None or availability[sensor.availability]:
+                        # Numeric MQTT sensors interpret the literal "None" as unknown.
                         self._publish_current(topic, "None")
                 for topic, ready in availability.items():
                     self._publish_current(f"{self.base_topic}/{topic}", "online" if ready else "offline", retain=True)

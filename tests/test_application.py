@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from src import mqtt_manager
-from tests.mqtt_support import make_mqtt, mock_client, published_messages, start_reporting
+from tests.mqtt_support import connect_client, make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import SensorTestCase, sensors
 
 
@@ -224,12 +224,15 @@ class ApplicationTests(SensorTestCase):
                     value = getattr(data[case.group], case.field, None)
                     if name in failed:
                         self.assertIsNone(value, name)
-                        self.assertNotIn(case.topic, published)
+                        if case.group == "enviro":
+                            self.assertEqual(published[case.topic], "None")
+                        else:
+                            self.assertNotIn(case.topic, published)
                     else:
                         self.assertEqual(value, case.expected, name)
                         self.assertEqual(published.get(case.topic), case.expected, name)
                 if len(failed) == len(devices):
-                    self.assertEqual(published, {})
+                    self.assertEqual(set(published.values()), {"None"})
 
     def test_partial_bme280_read_does_not_block_display_or_mqtt(self):
         """Invalid humidity should leave temperature, pressure and light available."""
@@ -240,7 +243,7 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(data["enviro"].lux, 18)
         self.assertEqual(published["temperature_diagnostic"], 11.8)
         self.assertEqual(published["pressure"], 1001)
-        self.assertNotIn("humidity_diagnostic", published)
+        self.assertEqual(published["humidity_diagnostic"], "None")
         self.assertEqual(published.get("lux"), 18)
 
     def test_scd41_settling_reaches_both_outputs_without_delaying_reports(self):
@@ -290,7 +293,7 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(healthy["lux"], 18)
         self.light.get_lux.side_effect = OSError("I2C failure")
         _, failed = self.cycle()
-        self.assertNotIn("lux", failed)
+        self.assertEqual(failed["lux"], "None")
         self.light.get_lux.side_effect = None
         self.light.get_lux.return_value = 0
         self.now = 70
@@ -312,6 +315,26 @@ class ApplicationTests(SensorTestCase):
                           if entry.args[0].endswith("/pm25")], [0, 0])
         self.assertEqual([entry.args[1] for entry in self.client.publish.call_args_list
                           if entry.args[0].endswith("/pms5003/availability")], ["online", "online"])
+
+    def test_reconnect_during_pm_sleep_preserves_local_frame_and_log(self):
+        """A reconnect between acquisition and reporting only affects MQTT."""
+        self.config["pms5003"].update(enabled=True, pm_warmup_time=0)
+        self.app.sensors = self.configured_manager()
+
+        def reconnect(_frame):
+            if self.now == 7:
+                with patch("src.mqtt_manager.monotonic", return_value=self.now):
+                    connect_client(self.client)
+
+        self.app.display.update.side_effect = reconnect
+        with self.assertLogs(self.main.logger, level="INFO") as logs:
+            self.run_at(range(31))
+        self.assertEqual(self.app.display.update.call_args.args[0]["pms5003"].pm25, 7)
+        self.assertEqual(sum("PMS5003:" in line for line in logs.output), 1)
+        report = published_messages(self.client)
+        self.assertEqual(report["pms5003/availability"], "offline")
+        self.assertNotIn("pm25", report)
+        self.assertEqual(report["pressure"], 1001)
 
     def test_first_pm_sample_survives_startup_and_is_not_repeated(self):
         """Preserve a fresh sample taken before the first reporting deadline."""
@@ -466,7 +489,7 @@ class ApplicationTests(SensorTestCase):
         self.assertIsNone(frame.pressure)
         report = published_messages(self.client)
         self.assertEqual(report["lux"], 18)
-        self.assertNotIn("pressure", report)
+        self.assertEqual(report["pressure"], "None")
 
     def test_no_initial_readings_leave_startup_at_first_report(self):
         """With all workers waiting, the LCD can still show No data."""

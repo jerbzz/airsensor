@@ -336,13 +336,24 @@ PM. These warnings do not cancel reads. All four add-on combinations produced
 with Pi driver imports unresolved on Windows. In 5.5j confirm journal output,
 retention and the delay thresholds on the Pi.
 
-#### 5.5h.2 and 5.5h.3 — Missing readings and PM reconnection
+#### 5.5h.2 — Clear missing onboard measurements
 
-- [ ] **MQTT.** Reproduce a valid onboard reading followed by a failure while
-  connected, and a PM frame pending across reconnect. Inspect broker messages
-  and Home Assistant history. Agree when to clear or retain the previous value.
-- **Verify** healthy neighbouring measurements, fresh state before online availability
-  and continued sensing and LCD updates without a broker.
+- [x] Send the literal "None" on every affected report so Home Assistant can
+  show unknown. Keep valid neighbouring values, including zero, and preserve
+  existing add-on availability topics.
+
+#### 5.5h.3 — Require a new PM frame after MQTT connects
+
+- [x] Keep PM offline until a frame acquired on the current connection is
+  available. Keep local logging and the LCD independent of MQTT.
+
+**Verified locally.** A loopback MQTT listener captured Paho sending lux 18,
+then "None", then zero while pressure remained available. After reconnect,
+the previous PM frame was omitted and a fresh zero preceded PM going online.
+With MQTT disconnected, the LCD and measurement logs continued normally.
+All 169 tests passed. Pylint scored 9.44/10 with Pi driver imports unresolved
+on Windows. Confirm the resulting entity states and history on the Pi and in
+Home Assistant during 5.5j.
 
 ### 5.5i — Standardise imports and the entry point
 
