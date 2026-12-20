@@ -27,6 +27,44 @@ class ManagedSensorTests(SensorTestCase):
         self.assertEqual(factory.call_count, 3)
         self.clock.sleep.assert_not_called()
 
+    def test_waiting_for_a_sample_keeps_the_driver_initialised(self):
+        driver = Mock()
+        driver.read.side_effect = [None, 0]
+        sensor = sensors.ManagedSensor("example", Mock(return_value=driver))
+
+        self.assertIsNone(sensor.read())
+        self.assertTrue(sensor.initialised)
+        driver.close.assert_not_called()
+        self.assertEqual(sensor.read(), 0)
+        sensor.close()
+        self.assertFalse(sensor.initialised)
+
+    def test_read_into_keeps_partial_data_and_retries_at_deadline(self):
+        def partial_read(data):
+            data.oxidising = 1000
+            raise OSError("second channel failed")
+
+        first, second = Mock(), Mock()
+        first.read_into.side_effect = partial_read
+        factory = Mock(side_effect=[first, second])
+        sensor = sensors.ManagedSensor("gas", factory)
+        sample = sensors.EnviroData()
+        with self.assertLogs("src.sensors", level="WARNING"):
+            sensor.read_into(sample)
+        self.assertEqual(sample.oxidising, 1000)
+        self.assertIsNone(sample.reducing)
+        self.assertFalse(sensor.initialised)
+        first.close.assert_called_once_with()
+
+        self.clock.monotonic.return_value = 59
+        sensor.read_into(sensors.EnviroData())
+        factory.assert_called_once_with()
+        self.clock.monotonic.return_value = 60
+        fresh = sensors.EnviroData()
+        sensor.read_into(fresh)
+        self.assertTrue(sensor.initialised)
+        second.read_into.assert_called_once_with(fresh)
+
     def test_read_failure_replaces_only_the_failed_instance(self):
         """Release a failed driver before reopening it, even if cleanup fails."""
         first, second = Mock(), Mock()

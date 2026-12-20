@@ -55,13 +55,13 @@ class ManagedSensor:
     def __init__(self, name: str, sensor_factory: Callable[[], Any]):
         self.name = name
         self.sensor_factory = sensor_factory
-        self.sensor = None
+        self._sensor = None
         self.retry_at = 0
         self._initialise()
 
     def _initialise(self):
         try:
-            self.sensor = self.sensor_factory()
+            self._sensor = self.sensor_factory()
         except Exception as exc:
             self._failed("initialise", exc)
 
@@ -71,27 +71,42 @@ class ManagedSensor:
         logger.warning("Failed to %s %s: %s. Retrying in %ds",
                        operation, self.name, exc, self.RETRY_SECONDS)
 
-    def read(self, data: EnviroData | None = None, **kwargs):
-        """Fill a shared board sample or return an optional sensor's own reading."""
-        if self.sensor is None:
-            if time.monotonic() < self.retry_at:
-                return None
+    @property
+    def initialised(self) -> bool:
+        """A driver exists even while it is waiting for a measurement."""
+        return self._sensor is not None
+
+    def _ensure_driver(self) -> bool:
+        """Retry a failed driver on the first read at or after its deadline."""
+        if not self.initialised and time.monotonic() >= self.retry_at:
             self._initialise()
-            if self.sensor is None:
-                return None
+        return self.initialised
+
+    def read(self, **kwargs):
+        """Return an independent sample, or None while waiting or offline."""
+        if not self._ensure_driver():
+            return None
 
         try:
-            if data is None:
-                return self.sensor.read(**kwargs)
-            self.sensor.read_into(data)
+            return self._sensor.read(**kwargs)
         except Exception as exc:
             self._failed("read", exc)
-        return None
+            return None
+
+    def read_into(self, data: EnviroData) -> None:
+        """Keep fields already written to the board sample if a later read fails."""
+        if not self._ensure_driver():
+            return
+
+        try:
+            self._sensor.read_into(data)
+        except Exception as exc:
+            self._failed("read", exc)
 
     def close(self):
         """Release the driver even when the disconnected device cannot respond."""
-        close = getattr(self.sensor, "close", None)
-        self.sensor = None
+        close = getattr(self._sensor, "close", None)
+        self._sensor = None
         if close is not None:
             try:
                 close()
@@ -348,7 +363,7 @@ class EnviroSensor:
         """Copy the last completed input sample before adding slower measurements."""
         data = replace(inputs) if inputs is not None else EnviroData()
         for sensor in self.sensors:
-            sensor.read(data)
+            sensor.read_into(data)
         return data
 
     def close(self):
@@ -400,7 +415,7 @@ class SensorManager:
         if self.pms5003 is None:
             return {"pms5003": None}
         sample = self.pms5003.read()
-        if sample is None and self.pms5003.sensor is not None:
+        if sample is None and self.pms5003.initialised:
             return {}
         return {"pms5003": sample}
 

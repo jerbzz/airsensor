@@ -240,15 +240,45 @@ unresolved on Windows. Pi verification of 5.5f remains pending.
 
 ### 5.5g — Clarify sensor interfaces and reading freshness
 
-- [ ] Compare explicit `read_into()` and `read()` operations with the current
-  shared wrapper. Keep one retry policy and hide direct driver inspection
-  behind a public availability check.
-- [ ] Compare a small `Readings` dataclass with the existing dictionaries.
-  Trace a complete PM cycle through both designs before choosing. Document
-  how each represents waiting, failure and a fresh sample.
-- **Verify** a sleeping sensor leaves cached PM on the LCD only, a fault marks
-  PM offline and a fresh frame reaches MQTT and the log once. Check zero values,
-  partial gas reads, retry deadlines and SCD41 settling.
+#### 5.5g.1 — Make sensor operations explicit
+
+- [x] Use `ManagedSensor.read_into()` for shared board samples and `read()` for
+  independent readings. Both share retry and cleanup logic. The read-only
+  `initialised` property reports whether the driver exists.
+
+**Verified locally.** All 151 tests passed. Waiting kept the driver open,
+failures released it, both paths retried at 60 seconds and partial gas readings
+survived. Across the four add-on combinations, 32 simulated snapshots matched
+`c242f8a`, including SCD41 settling and PM sleep, wake and zero readings.
+Local Pylint stayed at 9.41/10 with Pi driver imports unresolved on Windows.
+Physical checks remain pending for 5.5j.
+
+#### 5.5g.2 — Agree freshness rules for each sensor group
+
+- [ ] Trace Enviro+, SCD41 and PMS5003 measurements from acquisition to LCD,
+  logging and MQTT. Distinguish a new sample from a valid cached reading,
+  an expired reading and a failed driver. Include a stalled environmental task.
+- [ ] Compare periodic state reporting with publishing new samples only.
+  Check short reporting intervals, SCD41 settling and expiry, and a full PM
+  sleep, warm-up and recovery cycle. Record the agreed rules for each output.
+  Leave reconnect and stale Home Assistant state policy to 5.5h.
+
+#### 5.5g.3 — Choose a reading representation
+
+- [ ] Compare the current dictionaries, `TypedDict` and a small `Readings`
+  dataclass against the agreed rules. Show how each preserves an omitted
+  update, explicit failure, fresh zero and repeated equal measurements.
+- [ ] Decide where acquisition times and pending reports belong. Check driver
+  timestamp semantics before using them for expiry. Keep `read_all()` unless
+  changing it simplifies the callers.
+
+#### 5.5g.4 — Implement and verify the agreed lifecycle
+
+- [ ] Implement only the agreed changes. Exercise all four add-on combinations
+  with a simulated clock, including stalled reads, recovery and partial data.
+- **Verify** SCD41 settling and expiry, healthy neighbouring readings and
+  unchanged reporting intervals. Sleeping PM stays on the LCD with its age,
+  faults mark PM offline and each fresh frame reaches MQTT and the log once.
 
 ### 5.5h — Decide logging and stale-reading behaviour
 
