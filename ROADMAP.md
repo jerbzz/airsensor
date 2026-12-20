@@ -266,8 +266,9 @@ before the first sample also blocked a healthy PM reading from reaching them.
   environmental sample and **1 second** for independently polled light and
   proximity. Expired fast inputs withhold lux and release any screen hold.
   Verify these starting limits on the Pi before release.
-- [x] Keep SCD41 validity at **10 seconds** from a new measurement, even if
-  environmental polling stalls. Retain the 20-second measurement timeout,
+- [x] Expire SCD41 readings **12 seconds** after acquisition, even if polling
+  stalls. Allow one missed five-second cycle and two seconds for polling
+  delays. Retain the 20-second measurement timeout,
   180-second thermal settling period and BME280 diagnostic role when configured.
 - [x] During normal PM sleep and warm-up, keep the last frame and its age on
   the LCD. Only a fresh frame goes to the log and MQTT, once at the next
@@ -325,7 +326,10 @@ driver imports unresolved on Windows. Confirm timing on the Pi in 5.5j.
   at INFO. Cover the first read, SCD41 expiry and recovery. Keep normal sleep,
   warm-up and settling quiet. Preserve sampling and reporting intervals.
 
-**Verified locally.** All 166 tests passed. Pending reads warn once after
+**Verified locally.** All 167 tests passed. With a missed SCD41 cycle and a
+replacement at 11 seconds, the LCD retained CO2 and the 10-second MQTT report
+included it. The sample expires at 12 seconds if no replacement arrives.
+Pending reads warn once after
 1 second for fast inputs, 5 seconds for the environment and 10 seconds for
 PM. These warnings do not cancel reads. All four add-on combinations produced
 15 reports in 290 simulated seconds without warnings. Pylint stayed at 9.43/10

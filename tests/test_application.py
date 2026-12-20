@@ -375,6 +375,7 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors = self.manager(scd=True)
         read = self.app.sensors.read_environment
         first = read()
+        self.app.update_interval = 2
         stalled = Future()
         self.app.sensors.read_environment = Mock(side_effect=[first, stalled, Future()])
         self.app.mqtt = Mock()
@@ -382,20 +383,31 @@ class ApplicationTests(SensorTestCase):
 
         def capture(data):
             frames[self.now] = data
-            if self.now == 10:
+            if self.now == 12:
                 self.light.get_lux.return_value = 0
                 stalled.set_result(read())
 
         self.app.display.update.side_effect = capture
-        self.run_at(range(12))
+        self.run_at(range(14))
         self.assertEqual(frames[4]["enviro"].lux, 18)
         self.assertIsNone(frames[5]["enviro"].lux)
-        self.assertEqual(frames[9]["scd41"].co2, 701)
-        self.assertIsNone(frames[10]["scd41"])
+        self.assertEqual(frames[11]["scd41"].co2, 701)
+        self.assertIsNone(frames[12]["scd41"])
         report = self.app.mqtt.publish_data.call_args.args[0]
         self.assertIsNone(report["enviro"].pressure)
         self.assertIsNone(report["scd41"])
-        self.assertEqual(frames[11]["enviro"].lux, 0)
+        self.assertEqual(frames[13]["enviro"].lux, 0)
+
+    def test_missed_scd41_cycle_keeps_display_and_ten_second_report_valid(self):
+        """The replacement may arrive a poll after the second five-second cycle."""
+        self.app.sensors = self.manager(scd=True)
+        samples = {0: (701, 24, 48, 987), 11: (702, 24, 48, 998)}
+        self.scd.return_value.measure.side_effect = lambda **_: samples.get(self.now)
+        self.run_at(i / 10 for i in range(122))
+        self.assertEqual(published_messages(self.client)["co2"], 701)
+        frames = [call.args[0]["scd41"] for call in self.app.display.update.call_args_list]
+        self.assertTrue(all(frames))
+        self.assertEqual(frames[-1].co2, 702)
 
     def test_repeated_reports_do_not_refresh_scd41_age(self):
         """Report the same sample while valid, then expire it even with fresh board data."""
@@ -403,9 +415,9 @@ class ApplicationTests(SensorTestCase):
         self.app.update_interval = 2
         self.scd.return_value.measure.side_effect = lambda **_: (701, 24, 48, 987) if self.now == 4 else None
         self.app.mqtt = Mock()
-        self.run_at(range(15))
+        self.run_at(range(17))
         reports = [call.args[0]["scd41"] for call in self.app.mqtt.publish_data.call_args_list]
-        self.assertEqual([sample.acquired_at if sample else None for sample in reports], [4, 4, None])
+        self.assertEqual([sample.acquired_at if sample else None for sample in reports], [4, 4, 4, None])
 
     def test_first_environment_read_stalls_but_pm_reaches_all_outputs(self):
         """A PM frame can arrive before the first board snapshot."""

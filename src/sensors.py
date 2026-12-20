@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 # All acquisition times and expiry checks use the monotonic clock.
 BOARD_VALID_SECONDS = 5
 INPUT_VALID_SECONDS = 1
-SCD41_VALID_SECONDS = 10
+SCD41_VALID_SECONDS = 12
 
 
 @dataclass
@@ -24,7 +24,7 @@ class SCD41Data:
     acquired_at: float
 
     def is_current(self, now: float) -> bool:
-        """Allow two normal five-second measurement cycles."""
+        """Allow one missed five-second cycle plus two seconds for polling delays."""
         return now - self.acquired_at < SCD41_VALID_SECONDS
 
 

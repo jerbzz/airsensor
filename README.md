@@ -107,8 +107,9 @@ If the pressure becomes unavailable, the SCD41 continues using the last valid co
 
 After starting or restarting the SCD41, CO2 is reported as soon as a measurement is ready.
 Its temperature and humidity remain unavailable for the first 180 seconds, while BME280
-readings continue normally. A missing SCD41 measurement expires after 10 seconds;
-after 20 seconds without a new sample, the driver is reopened following the normal
+readings continue normally. The last SCD41 reading expires after 12 seconds, allowing
+one missed five-second cycle and two seconds for polling delays. After 20 seconds
+without a new sample, the driver is reopened following the normal
 60-second retry delay.
 
 At startup, the INFO log reports whether automatic CO2 self-calibration (ASC) is enabled.

@@ -184,9 +184,9 @@ class SensorTests(SensorTestCase):
         driver = self.scd.return_value
         driver.measure.side_effect = [(700, 23, 45, 1000), None, None, (720, 24, 46, 1011), OSError()]
         first = manager.read_all()["scd41"]
-        self.clock.monotonic.return_value = 4
+        self.clock.monotonic.return_value = 11.9
         self.assertEqual(manager.read_all()["scd41"], first)
-        self.clock.monotonic.return_value = 10
+        self.clock.monotonic.return_value = 12
         self.assertIsNone(manager.read_all()["scd41"])
         self.assertEqual(manager.read_all()["scd41"].co2, 720)
         self.assertIsNone(manager.read_all()["scd41"])
@@ -232,11 +232,11 @@ class SensorTests(SensorTestCase):
                 self.clock.monotonic.return_value = now
                 sensor.read()
             self.scd.return_value.measure.side_effect = [None, None, None, sample, sample]
-            for now in (174, 175, 176, 180, 181):
+            for now in (176, 177, 178, 180, 181):
                 self.clock.monotonic.return_value = now
                 sensor.read()
         self.assertEqual(logs.output, [
-            "WARNING:src.sensors:SCD41 measurement expired after 10s",
+            "WARNING:src.sensors:SCD41 measurement expired after 12s",
             "INFO:src.sensors:SCD41 measurements resumed",
             "INFO:src.sensors:SCD41 thermal settling complete",
         ])
@@ -250,9 +250,9 @@ class SensorTests(SensorTestCase):
         self.clock.monotonic.return_value = 15
         first = sensor.read()
         driver.measure.return_value = None
-        self.clock.monotonic.return_value = 24
+        self.clock.monotonic.return_value = 26
         self.assertEqual(sensor.read(), first)
-        self.clock.monotonic.return_value = 25
+        self.clock.monotonic.return_value = 27
         self.assertIsNone(sensor.read())
         self.clock.monotonic.return_value = 37
         self.assertIsNone(sensor.read())
