@@ -9,7 +9,7 @@ from subprocess import DEVNULL, CalledProcessError
 from unittest.mock import ANY, Mock, call, patch
 
 import install
-from src.settings import load_config
+from airsensor.settings import load_config
 
 
 class InstallerTests(unittest.TestCase):
@@ -225,6 +225,8 @@ class InstallerTests(unittest.TestCase):
               patch.object(install, "expose_packaged_drivers") as expose, patch.object(install, "run") as run):
             install.build(release, self.config)
         link.assert_called_once_with(install.CONFIG.parent)
+        for name in ("__init__.py", "__main__.py", "application.py", "REVISION"):
+            self.assertTrue((release / "airsensor" / name).is_file(), name)
         env = release / "venv"
         expose.assert_called_once_with(env)
         python = env / "bin/python"

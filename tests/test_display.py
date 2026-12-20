@@ -6,7 +6,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src.settings import DEFAULTS
+from airsensor.settings import DEFAULTS
 
 
 class DisplayTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class DisplayTests(unittest.TestCase):
 
     def setUp(self):
         with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
-            from src import display
+            from airsensor import display
 
         self.lcd = display
 

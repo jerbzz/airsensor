@@ -9,9 +9,12 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from src import mqtt_manager
+from airsensor import mqtt_manager, settings
 from tests.mqtt_support import connect_client, make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import SensorTestCase, sensors
+
+with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
+    from airsensor import application
 
 
 @dataclass(frozen=True)
@@ -31,31 +34,34 @@ class ApplicationTests(SensorTestCase):
 
     def setUp(self):
         super().setUp()
-        # main.py imports these modules by their unqualified names and edits sys.path.
-        modules = {"sensors": sensors, "mqtt_manager": mqtt_manager, "display": Mock()}
-        with patch.dict(sys.modules, modules), patch.object(sys, "path", sys.path.copy()):
-            from src import main
-
-        self.main = main
         self.client = mock_client(self)
-        self.app = main.Airsensor(self.config)
+        self.app = application.Airsensor(self.config)
         self.now = 0
         self.clock.monotonic.side_effect = lambda: self.now
-        with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
-            from src.display import DisplayManager
-
-        with patch.object(DisplayManager, "_initialise"):
-            self.app.display = DisplayManager(self.config["display"])
+        with patch.object(application.DisplayManager, "_initialise"):
+            self.app.display = application.DisplayManager(self.config["display"])
         self.app.display.update = Mock()
         self.app.display.close = Mock()
         self.app.mqtt = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
 
+    def test_application_uses_the_same_package_modules_as_the_tests(self):
+        self.assertIs(application.SensorManager, sensors.SensorManager)
+        self.assertIs(application.ConfigError, settings.ConfigError)
+        self.assertIs(application.MQTTManager, mqtt_manager.MQTTManager)
+
+    def test_explicit_config_path_reaches_loader_before_startup(self):
+        path = "/etc/airsensor/config.yaml"
+        with (patch.object(application, "load_config", side_effect=settings.ConfigError("invalid")) as load,
+              self.assertRaisesRegex(SystemExit, "invalid")):
+            application.main(["--config", path])
+        load.assert_called_once_with(path)
+
     def test_logging_uses_stdout_only_at_the_configured_level(self):
         """Use an isolated root logger so the test runner keeps its own handlers."""
         root = logging.RootLogger(logging.WARNING)
         with patch.object(logging, "root", root), redirect_stdout(StringIO()) as output:
-            self.main.setup_logging("INFO")
+            application.setup_logging("INFO")
             self.assertEqual(len(root.handlers), 1)
             root.debug("hidden")
             root.info("ready")
@@ -63,16 +69,17 @@ class ApplicationTests(SensorTestCase):
 
     def test_entry_point_registers_shutdown_handlers(self):
         """Both service stop and Ctrl+C request a graceful stop."""
-        with (patch.object(self.main, "load_config", return_value=self.config),
-              patch.object(self.main, "setup_logging") as logging_setup,
-              patch.object(self.main.signal, "signal") as register,
-              patch.object(self.main, "Airsensor", return_value=self.app),
+        with (patch.object(application, "load_config", return_value=self.config) as load,
+              patch.object(application, "setup_logging") as logging_setup,
+              patch.object(application.signal, "signal") as register,
+              patch.object(application, "Airsensor", return_value=self.app),
               patch.object(self.app, "initialise"),
               patch.object(self.app, "run")):
-            self.main.main()
+            application.main([])
+        load.assert_called_once_with(settings.DEFAULT_CONFIG_PATH)
         logging_setup.assert_called_once_with(self.config["general"]["log_level"])
         handlers = dict(call.args for call in register.call_args_list)
-        for signum in (self.main.signal.SIGINT, self.main.signal.SIGTERM):
+        for signum in (application.signal.SIGINT, application.signal.SIGTERM):
             self.app.stopping.clear()
             handlers[signum](signum, None)
             self.assertTrue(self.app.stopping.is_set())
@@ -80,9 +87,9 @@ class ApplicationTests(SensorTestCase):
     def test_startup_announces_version_at_warning_level(self):
         """The service journal should get one version line even with INFO disabled."""
         self.app.config["display"]["enabled"] = False
-        with (patch.object(self.main, "software_version", return_value="v2.0.0"),
-              patch.object(self.main, "SensorManager"),
-              self.assertNoLogs(self.main.logger, level="WARNING"),
+        with (patch.object(application, "software_version", return_value="v2.0.0"),
+              patch.object(application, "SensorManager"),
+              self.assertNoLogs(application.logger, level="WARNING"),
               redirect_stdout(StringIO()) as output):
             self.app.initialise()
         self.assertEqual(output.getvalue(), "Starting Airsensor v2.0.0\n")
@@ -90,11 +97,11 @@ class ApplicationTests(SensorTestCase):
     def test_fresh_install_config_reaches_components(self):
         """Start with the real v2 template and pass only the sensor settings it needs."""
         template = Path(__file__).resolve().parents[1] / "config" / "config.yaml.default"
-        with (patch.object(self.main, "software_version", return_value="v2.0.0"),
-              patch.object(self.main, "DisplayManager") as display,
-              patch.object(self.main, "SensorManager") as manager,
-              patch.object(self.main, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
-            app = self.main.Airsensor(self.main.load_config(template))
+        with (patch.object(application, "software_version", return_value="v2.0.0"),
+              patch.object(application, "DisplayManager") as display,
+              patch.object(application, "SensorManager") as manager,
+              patch.object(application, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
+            app = application.Airsensor(application.load_config(template))
             app.initialise()
 
         self.assertEqual(app.update_interval, 20)
@@ -108,11 +115,11 @@ class ApplicationTests(SensorTestCase):
         """Headless and single-screen installations still sample light with the board."""
         for enabled, screens in ((False, ["co2", "baro"]), (True, ["baro"]), (True, [])):
             with (self.subTest(enabled=enabled, screens=screens),
-                  patch.object(self.main, "DisplayManager") as display,
-                  patch.object(self.main, "software_version", return_value="test"),
+                  patch.object(application, "DisplayManager") as display,
+                  patch.object(application, "software_version", return_value="test"),
                   redirect_stdout(StringIO())):
                 self.config["display"].update(enabled=enabled, screens=screens)
-                app = self.main.Airsensor(self.config)
+                app = application.Airsensor(self.config)
                 app.initialise()
                 self.assertEqual(display.called, enabled)
                 self.assertIsNone(app.sensors.inputs)
@@ -124,10 +131,10 @@ class ApplicationTests(SensorTestCase):
         self.config["display"]["enabled"] = False
         self.config["mqtt"]["enabled"] = True
         self.config["scd41"]["enabled"] = True
-        app = self.main.Airsensor(self.config)
-        with (patch.object(self.main, "software_version", return_value="test"),
-              patch.object(self.main, "DisplayManager") as display,
-              patch.object(self.main, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
+        app = application.Airsensor(self.config)
+        with (patch.object(application, "software_version", return_value="test"),
+              patch.object(application, "DisplayManager") as display,
+              patch.object(application, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
             app.initialise()
         display.assert_not_called()
         self.scd.assert_called_once()
@@ -144,9 +151,9 @@ class ApplicationTests(SensorTestCase):
         self.app.mqtt = None
         self.client.reset_mock()
         with (patch.object(mqtt_manager, "_hardware_identifier", return_value=None),
-              patch.object(self.main, "SensorManager") as sensors_manager,
-              patch.object(self.main, "DisplayManager") as display,
-              self.assertLogs(self.main.logger, level="WARNING") as logs,
+              patch.object(application, "SensorManager") as sensors_manager,
+              patch.object(application, "DisplayManager") as display,
+              self.assertLogs(application.logger, level="WARNING") as logs,
               redirect_stdout(StringIO())):
             self.app.initialise()
         self.assertIn("Set mqtt.base_topic or mqtt.device.identifier", logs.output[0])
@@ -179,7 +186,7 @@ class ApplicationTests(SensorTestCase):
 
         executor = Mock()
         executor.submit.side_effect = submit
-        with (patch.object(self.main, "time") as clock,
+        with (patch.object(application, "time") as clock,
               patch.object(self.app.stopping, "wait", side_effect=advance)):
             clock.monotonic.side_effect = lambda: self.now
             self.app._run_loop(executor)
@@ -280,7 +287,7 @@ class ApplicationTests(SensorTestCase):
             "enviro": sensors.EnviroData(temperature=20.234, humidity=49.876, pressure=1001.784, lux=18.123,
                                          oxidising=84961.43, reducing=None, nh3=3000.789),
         }
-        with self.assertLogs(self.main.logger, level="INFO") as logs:
+        with self.assertLogs(application.logger, level="INFO") as logs:
             self.app._log_readings(data)
         self.assertIn("CO2 = 701 ppm, T = 21.88 °C, RH = 48.33 %", logs.output[0])
         self.assertIn("T = 20.23 °C, RH = 49.88 %, P = 1001.78 hPa, L = 18.1 lux", logs.output[1])
@@ -323,11 +330,11 @@ class ApplicationTests(SensorTestCase):
 
         def reconnect(_frame):
             if self.now == 7:
-                with patch("src.mqtt_manager.monotonic", return_value=self.now):
+                with patch("airsensor.mqtt_manager.monotonic", return_value=self.now):
                     connect_client(self.client)
 
         self.app.display.update.side_effect = reconnect
-        with self.assertLogs(self.main.logger, level="INFO") as logs:
+        with self.assertLogs(application.logger, level="INFO") as logs:
             self.run_at(range(31))
         self.assertEqual(self.app.display.update.call_args.args[0]["pms5003"].pm25, 7)
         self.assertEqual(sum("PMS5003:" in line for line in logs.output), 1)
@@ -361,13 +368,13 @@ class ApplicationTests(SensorTestCase):
         first, second = Future(), Future()
         executor = Mock()
         executor.submit.side_effect = [first, second]
-        with patch.object(self.main, "time") as clock:
+        with patch.object(application, "time") as clock:
             clock.monotonic.return_value = 0
-            schedule = self.main.SamplingSchedule("Environment", Mock(), interval=1, warn_after=5)
-        with self.assertNoLogs(self.main.logger, level="INFO"):
+            schedule = application.SamplingSchedule("Environment", Mock(), interval=1, warn_after=5)
+        with self.assertNoLogs(application.logger, level="INFO"):
             schedule.poll(executor, 0)
             schedule.poll(executor, 4.9)
-        with self.assertLogs(self.main.logger, level="INFO") as logs:
+        with self.assertLogs(application.logger, level="INFO") as logs:
             for now in (5, 6, 7):
                 schedule.poll(executor, now)
             first.set_result({})
@@ -385,7 +392,7 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors.read_inputs = Mock(return_value=Future())
         self.app.sensors.read_environment = Mock(return_value=Future())
         self.app.sensors.read_particles = Mock(return_value=Future())
-        with self.assertLogs(self.main.logger, level="WARNING") as logs:
+        with self.assertLogs(application.logger, level="WARNING") as logs:
             self.run_at(range(31))
         self.assertEqual([r.getMessage() for r in logs.records], [
             "Light and proximity read pending for 1.0s",
@@ -447,7 +454,7 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors = self.manager(pm=True)
         self.app.sensors.read_environment = Mock(return_value=Future())
         self.pm.return_value.read.return_value.pm_ug_per_m3.side_effect = lambda size: 0
-        with self.assertLogs(self.main.logger, level="INFO") as logs:
+        with self.assertLogs(application.logger, level="INFO") as logs:
             self.run_at(range(12))
         self.assertEqual(self.app.display.update.call_args.args[0]["pms5003"].pm25, 0)
         self.assertEqual(published_messages(self.client)["pm25"], 0)
@@ -504,7 +511,7 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors = self.manager(pm=True)
         frame = self.pm.return_value.read.return_value
         self.pm.return_value.read.side_effect = [frame, OSError("serial failure"), frame]
-        with self.assertLogs(self.main.logger, level="INFO") as logs:
+        with self.assertLogs(application.logger, level="INFO") as logs:
             self.run_at(range(91))
         frames = [entry.args[0]["pms5003"] for entry in self.app.display.update.call_args_list]
         self.assertEqual(frames[19].pm25, 7)
@@ -555,10 +562,10 @@ class ApplicationTests(SensorTestCase):
         self.app.config["mqtt"]["enabled"] = True
         self.app.mqtt = None
         fatal = RuntimeError("MQTT startup failed")
-        with (patch.object(self.main, "DisplayManager") as display,
-              patch.object(self.main, "SensorManager") as manager,
-              patch.object(self.main, "MQTTManager", side_effect=fatal),
-              redirect_stdout(StringIO()), self.assertLogs(self.main.logger, level="ERROR") as logs):
+        with (patch.object(application, "DisplayManager") as display,
+              patch.object(application, "SensorManager") as manager,
+              patch.object(application, "MQTTManager", side_effect=fatal),
+              redirect_stdout(StringIO()), self.assertLogs(application.logger, level="ERROR") as logs):
             manager.return_value.close.side_effect = OSError("sensor cleanup failed")
             with self.assertRaises(RuntimeError) as caught:
                 self.app.initialise()
@@ -574,15 +581,15 @@ class ApplicationTests(SensorTestCase):
         self.app.mqtt = Mock()
         self.app.display.close.side_effect = OSError("LCD cleanup failed")
         fatal = RuntimeError("sampling failed")
-        with (patch.object(self.main, "load_config", return_value=self.config),
-              patch.object(self.main, "setup_logging"),
-              patch.object(self.main.signal, "signal"),
-              patch.object(self.main, "Airsensor", return_value=self.app),
+        with (patch.object(application, "load_config", return_value=self.config),
+              patch.object(application, "setup_logging"),
+              patch.object(application.signal, "signal"),
+              patch.object(application, "Airsensor", return_value=self.app),
               patch.object(self.app, "initialise"),
               patch.object(self.app, "_run_loop", side_effect=fatal),
-              self.assertLogs(self.main.logger, level="ERROR") as logs,
+              self.assertLogs(application.logger, level="ERROR") as logs,
               self.assertRaises(SystemExit) as caught):
-            self.main.main()
+            application.main([])
 
         self.assertEqual(caught.exception.code, 1)
         self.assertIs(caught.exception.__context__, fatal)
@@ -597,7 +604,7 @@ class ApplicationTests(SensorTestCase):
         failure = OSError("LCD cleanup failed")
         self.app.display.close.side_effect = failure
         with (patch.object(self.app, "_run_loop"),
-              self.assertLogs(self.main.logger, level="ERROR"),
+              self.assertLogs(application.logger, level="ERROR"),
               self.assertRaises(OSError) as caught):
             self.app.run()
 

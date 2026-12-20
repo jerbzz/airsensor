@@ -21,7 +21,7 @@ def software_version(root: Path = Path(__file__).resolve().parents[1]) -> str:
             revision = git("log", "-1", "--format=%H%n%D")
             dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
         else:
-            revision = (root / "src" / "REVISION").read_text(encoding="utf-8")
+            revision = (root / "airsensor" / "REVISION").read_text(encoding="utf-8")
     except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
         logging.getLogger(__name__).warning("Cannot identify Airsensor version: %s", exc)
         return "unknown"

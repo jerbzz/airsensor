@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Render sensor readings on the Enviro+ LCD."""
 
 import time
@@ -9,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
 
 if TYPE_CHECKING:
-    from sensors import Readings
+    from airsensor.sensors import Readings
 
 
 logger = logging.getLogger(__name__)
@@ -370,7 +369,3 @@ class DisplayManager:
             self.disp.display(self.img)
             self.disp.set_backlight(0)
             logger.info("Display closed and backlight switched off.")
-
-
-if __name__ == "__main__":
-    print("Don't run this directly; use main.py.")

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read and manage the Enviro+, SCD41 and PMS5003 sensors."""
 
 import logging
@@ -488,7 +487,3 @@ class SensorManager:
             self.inputs.close()
         self.enviro.close()
         logger.info("All sensors closed")
-
-
-if __name__ == "__main__":
-    print("Don't run this directly; use main.py.")

@@ -5,7 +5,7 @@ from math import isfinite
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from sensors import Readings
+    from airsensor.sensors import Readings
 
 
 @dataclass(frozen=True)

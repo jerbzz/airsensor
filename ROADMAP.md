@@ -357,13 +357,21 @@ Home Assistant during 5.5j.
 
 ### 5.5i — Standardise imports and the entry point
 
-- [ ] Compare consistent flat imports with an `airsensor` package launched by
-  `python -m airsensor`. Choose one import convention for the app, tests and
-  installer checks. Remove redundant path edits and test module aliases.
-- [ ] Check every launch path, including systemd, the development checkout,
-  installer preflight and archive version lookup. Update affected instructions.
-- **Verify** each launch path loads the intended modules once and reports the
-  expected version from both a checkout and an installed release.
+- [x] **5.5i.1 — Package.** Use absolute `airsensor.*` imports throughout.
+  Move the application to `airsensor/application.py` and launch it via
+  `python -m airsensor`. Remove path edits and application aliases in tests.
+- [x] **5.5i.2 — Launch.** Use the same service command and installed YAML
+  in both modes. The development override changes only the working directory.
+  Update the installer, preflight, revision path and Pi upgrade instructions.
+- [x] **5.5i.3 — Local verification.** All 171 tests passed. Pylint scored
+  9.45/10 with Pi driver imports unresolved on Windows. Separate processes
+  loaded each application module once from the expected checkout or simulated
+  release. Verified preflight, default and explicit settings, dirty checkout
+  version and simulated tagged and untagged revision files.
+- [ ] After commit, check `git archive` stamps `airsensor/REVISION`. After push,
+  return the Pi to installed mode before updating the old development checkout.
+  Run the installer and verify startup, settings and revision in both modes
+  before the full hardware checks in 5.5j.
 
 ### 5.5j — Verify the consolidated application
 

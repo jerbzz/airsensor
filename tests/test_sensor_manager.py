@@ -14,7 +14,7 @@ class ManagedSensorTests(SensorTestCase):
         driver = Mock()
         driver.read.return_value = 0
         factory = Mock(side_effect=[OSError("missing"), OSError("busy"), driver])
-        with self.assertLogs("src.sensors", level="WARNING") as logs:
+        with self.assertLogs("airsensor.sensors", level="WARNING") as logs:
             sensor = sensors.ManagedSensor("example", factory)
             for now in (0, 59, 60, 61, 119):
                 self.clock.monotonic.return_value = now
@@ -23,16 +23,16 @@ class ManagedSensorTests(SensorTestCase):
         self.assertEqual(len(logs.records), 2)
         self.assertFalse(logs.records[0].exc_info)
         self.clock.monotonic.return_value = 120
-        with self.assertLogs("src.sensors", level="INFO") as recovery:
+        with self.assertLogs("airsensor.sensors", level="INFO") as recovery:
             self.assertEqual(sensor.read(), 0)
             self.assertEqual(sensor.read(), 0)
-        self.assertEqual(recovery.output, ["INFO:src.sensors:example reinitialised"])
+        self.assertEqual(recovery.output, ["INFO:airsensor.sensors:example reinitialised"])
         self.assertEqual(factory.call_count, 3)
         self.clock.sleep.assert_not_called()
 
     def test_debug_includes_driver_traceback(self):
         factory = Mock(side_effect=OSError("missing"))
-        with self.assertLogs("src.sensors", level="DEBUG") as logs:
+        with self.assertLogs("airsensor.sensors", level="DEBUG") as logs:
             sensors.ManagedSensor("example", factory)
         self.assertIs(logs.records[0].exc_info[0], OSError)
 
@@ -58,7 +58,7 @@ class ManagedSensorTests(SensorTestCase):
         factory = Mock(side_effect=[first, second])
         sensor = sensors.ManagedSensor("gas", factory)
         sample = sensors.EnviroData()
-        with self.assertLogs("src.sensors", level="WARNING"):
+        with self.assertLogs("airsensor.sensors", level="WARNING"):
             sensor.read_into(sample)
         self.assertEqual(sample.oxidising, 1000)
         self.assertIsNone(sample.reducing)

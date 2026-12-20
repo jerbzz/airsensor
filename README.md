@@ -171,7 +171,7 @@ alongside the version because retained messages survive a disconnect.
 
 An exact release tag appears as `v2.0.0`. Otherwise the version includes the
 commit, for example `v2-dev (4424e91)`. Tracked local changes add `-dirty`.
-Git stamps `src/REVISION` when creating the source archive. If the revision
+Git stamps `airsensor/REVISION` when creating the source archive. If the revision
 cannot be determined, Airsensor reports `unknown` and continues running.
 
 **Temperature and humidity**
@@ -384,10 +384,18 @@ Return to `WARNING` after troubleshooting to limit log volume.
 
 For frequent Python changes, run the same service from a Git checkout.
 First let the normal v2 installer finish and verify that the service works.
-The [systemd override](installer/development.conf) changes only the entry
-point. It keeps the installed virtual environment, settings and
-`airsensor` service account. Only trusted users should edit the checkout
+The [systemd override](installer/development.conf) changes only the working
+directory. Python loads the `airsensor` package from that directory. Both
+modes use the installed virtual environment, `airsensor` service account and
+`--config /etc/airsensor/config.yaml`. Only trusted users should edit the checkout
 because its code can read the MQTT credentials.
+
+**Upgrading from the old development launcher.** If the override still runs
+`src/main.py`, follow **Return to the installed release** below before pulling.
+Check that the installed service works. Rerun the normal v2 installer to get
+the new service command and check it starts. Then update the checkout with
+`git -C /opt/airsensor-dev pull --ff-only` and enable development mode again.
+The old override points to a file that has moved.
 
 **Set up once** as your normal Pi user. Install Git with `sudo apt install git`
 if needed. Start with an unused `/opt/airsensor-dev` path.
@@ -422,12 +430,14 @@ If `cmp` reports a difference, the restart is skipped. Disable the override
 below and rerun the normal installer before re-enabling development mode.
 Do the same for service or installer changes.
 
-**Verify** that the running command includes `/opt/airsensor-dev/src/main.py`.
+**Verify** that the working directory is `/opt/airsensor-dev` and the service
+command includes `-m airsensor --config /etc/airsensor/config.yaml`.
 Compare the short commit ID with the startup log or Home Assistant device
 information. A `-dirty` suffix indicates tracked changes at startup.
 
 ```bash
 git -C /opt/airsensor-dev log -1 --oneline
+sudo systemctl show airsensor -p WorkingDirectory -p ExecStart
 sudo systemctl status airsensor --no-pager
 sudo journalctl -u airsensor -g 'Starting Airsensor' -n 1 --no-pager
 ```
@@ -441,6 +451,14 @@ sudo rm /etc/systemd/system/airsensor.service.d/development.conf &&
 sudo systemctl daemon-reload &&
 sudo systemctl restart airsensor
 ```
+
+### Running the package manually on the Pi
+
+From the checkout or release root, `python -m airsensor` reads
+`config/config.yaml` by default. Use `--config PATH` to select another file.
+To check the command without opening the hardware, run
+`/opt/airsensor-v2/current/venv/bin/python -m airsensor --help`.
+Stop the service before starting a second copy that would access the HAT.
 
 ## Advanced Configuration
 

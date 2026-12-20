@@ -7,7 +7,7 @@ from unittest import TestCase
 
 import yaml
 
-from src.settings import ConfigError, load_config
+from airsensor.settings import ConfigError, load_config
 
 
 class SettingsTests(TestCase):

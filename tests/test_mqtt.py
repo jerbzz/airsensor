@@ -10,9 +10,9 @@ from paho.mqtt.client import MQTT_ERR_NO_CONN
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
-from src.mqtt_manager import MQTTManager
-from src.reporting import Measurement
-from src.settings import DEFAULTS
+from airsensor.mqtt_manager import MQTTManager
+from airsensor.reporting import Measurement
+from airsensor.settings import DEFAULTS
 from tests.mqtt_support import BASE_TOPIC, connect_client, make_mqtt, mock_client, published_messages, start_reporting
 from tests.sensor_support import sensors
 
@@ -99,7 +99,8 @@ class MQTTTests(unittest.TestCase):
         for serial in ("01234567abcdef01", "76543210abcdef01"):
             with self.subTest(serial=serial):
                 self.client.reset_mock()
-                with patch("src.mqtt_manager.Path.read_bytes", return_value=serial.upper().encode() + b"\0") as read:
+                raw = serial.upper().encode() + b"\0"
+                with patch("airsensor.mqtt_manager.Path.read_bytes", return_value=raw) as read:
                     make_mqtt(device={}, base_topic="")
                     identifier = f"airsensor_{serial}"
                     payload = self.discovery(f"homeassistant/device/{identifier}/config")
@@ -112,21 +113,21 @@ class MQTTTests(unittest.TestCase):
 
     def test_automatic_id_can_use_the_standard_serial_property(self):
         """Earlier firmware can supply the default device-tree serial instead."""
-        with patch("src.mqtt_manager.Path.read_bytes", side_effect=[FileNotFoundError(), b"abcdef01\0"]):
+        with patch("airsensor.mqtt_manager.Path.read_bytes", side_effect=[FileNotFoundError(), b"abcdef01\0"]):
             make_mqtt(device={"identifier": ""})
         self.discovery("homeassistant/device/airsensor_abcdef01/config")
 
     def test_explicit_id_needs_no_serial_lookup(self):
         """A configured identity can follow the monitor to another board."""
-        with patch("src.mqtt_manager.Path.read_bytes") as read:
+        with patch("airsensor.mqtt_manager.Path.read_bytes") as read:
             make_mqtt(device={"identifier": "hallway"})
             self.discovery("homeassistant/device/hallway/config")
         read.assert_not_called()
 
     def test_missing_serial_skips_discovery_and_keeps_manual_mqtt(self):
         """Avoid a shared discovery ID if the device tree has no usable value."""
-        with patch("src.mqtt_manager.Path.read_bytes", side_effect=[b"0000000000000000\0", b"invalid\0"]):
-            with self.assertLogs("src.mqtt_manager", level="WARNING") as logs:
+        with patch("airsensor.mqtt_manager.Path.read_bytes", side_effect=[b"0000000000000000\0", b"invalid\0"]):
+            with self.assertLogs("airsensor.mqtt_manager", level="WARNING") as logs:
                 manager = make_mqtt(device={})
         self.assertIn("Set mqtt.device.identifier", logs.output[0])
         self.connect()
@@ -177,7 +178,7 @@ class MQTTTests(unittest.TestCase):
 
     def test_explicit_base_topic_is_kept_with_automatic_discovery_id(self):
         """A configured topic takes precedence even when it is the previous default."""
-        with patch("src.mqtt_manager.Path.read_bytes", return_value=b"0123456789abcdef\0"):
+        with patch("airsensor.mqtt_manager.Path.read_bytes", return_value=b"0123456789abcdef\0"):
             manager = make_mqtt(device={}, base_topic="airsensor/readings")
         payload = self.discovery("homeassistant/device/airsensor_0123456789abcdef/config")
         self.assertEqual(payload["components"]["lux"]["state_topic"], "airsensor/readings/lux")
@@ -187,7 +188,7 @@ class MQTTTests(unittest.TestCase):
 
     def test_automatic_base_topic_also_works_without_discovery(self):
         """Manual MQTT consumers can use the serial-based default topic."""
-        with patch("src.mqtt_manager.Path.read_bytes", return_value=b"0123456789abcdef\0"):
+        with patch("airsensor.mqtt_manager.Path.read_bytes", return_value=b"0123456789abcdef\0"):
             manager = make_mqtt(device={}, base_topic="", discovery=False)
         self.connect()
         self.assertEqual(manager.base_topic, "airsensor_0123456789abcdef/readings")
@@ -254,7 +255,7 @@ class MQTTTests(unittest.TestCase):
         manager = make_mqtt()
         self.connect()
         pending = sensors.PMS5003Data(pm25=7, acquired_at=9)
-        with patch("src.mqtt_manager.monotonic", return_value=10):
+        with patch("airsensor.mqtt_manager.monotonic", return_value=10):
             self.connect()
         data = {"enviro": sensors.EnviroData(lux=18), "pms5003": pending}
         self.client.publish.reset_mock()
@@ -275,7 +276,7 @@ class MQTTTests(unittest.TestCase):
 
     def test_online_status_logged_once_per_connection_with_measurements(self):
         manager = make_mqtt()
-        with self.assertLogs("src.mqtt_manager", level="INFO") as logs:
+        with self.assertLogs("airsensor.mqtt_manager", level="INFO") as logs:
             for _ in range(2):
                 self.connect()
                 self.publish(manager)
@@ -296,7 +297,7 @@ class MQTTTests(unittest.TestCase):
             return SimpleNamespace(rc=MQTT_ERR_NO_CONN) if topic == f"{BASE_TOPIC}/lux" else successful
 
         self.client.publish.side_effect = fail_light
-        with self.assertLogs("src.mqtt_manager", level="ERROR") as messages:
+        with self.assertLogs("airsensor.mqtt_manager", level="ERROR") as messages:
             failed = self.publish(manager, enviro=env)
         self.assertIn(f"Could not publish {BASE_TOPIC}/lux", messages.output[0])
         self.assertNotIn("availability", failed)
@@ -328,27 +329,27 @@ class MQTTTests(unittest.TestCase):
         """Log the broker's reason once per attempt and leave the device offline."""
         make_mqtt()
         disconnect = ReasonCode(PacketTypes.DISCONNECT, "Unspecified error")
-        with self.assertLogs("src.mqtt_manager", level="WARNING") as logs:
+        with self.assertLogs("airsensor.mqtt_manager", level="WARNING") as logs:
             for _ in range(2):
                 self.connect(failed=True)
                 self.client.on_disconnect(self.client, None, None, disconnect, None)
-        self.assertEqual(logs.output, ["ERROR:src.mqtt_manager:MQTT connection rejected: Not authorized"] * 2)
+        self.assertEqual(logs.output, ["ERROR:airsensor.mqtt_manager:MQTT connection rejected: Not authorized"] * 2)
         self.client.publish.assert_not_called()
 
     def test_disconnect_without_rejection_still_warns(self):
         """Keep transport warnings before a CONNACK and after a successful reconnect."""
         make_mqtt()
         disconnect = ReasonCode(PacketTypes.DISCONNECT, "Unspecified error")
-        with self.assertLogs("src.mqtt_manager", level="WARNING") as logs:
+        with self.assertLogs("airsensor.mqtt_manager", level="WARNING") as logs:
             self.client.on_disconnect(self.client, None, None, disconnect, None)
             self.connect(failed=True)
             self.client.on_disconnect(self.client, None, None, disconnect, None)
             self.connect()
             self.client.on_disconnect(self.client, None, None, disconnect, None)
         self.assertEqual(logs.output, [
-            "WARNING:src.mqtt_manager:MQTT disconnected: Unspecified error, retrying",
-            "ERROR:src.mqtt_manager:MQTT connection rejected: Not authorized",
-            "WARNING:src.mqtt_manager:MQTT disconnected: Unspecified error, retrying",
+            "WARNING:airsensor.mqtt_manager:MQTT disconnected: Unspecified error, retrying",
+            "ERROR:airsensor.mqtt_manager:MQTT connection rejected: Not authorized",
+            "WARNING:airsensor.mqtt_manager:MQTT disconnected: Unspecified error, retrying",
         ])
 
     def test_offline_skips_measurements(self):
@@ -530,7 +531,7 @@ class MQTTTests(unittest.TestCase):
     def test_shutdown_handles_lost_connection(self):
         """Always release the network loop if the broker drops during shutdown."""
         self.client.publish.return_value.wait_for_publish.side_effect = RuntimeError("disconnected")
-        with self.assertLogs("src.mqtt_manager", level="WARNING"):
+        with self.assertLogs("airsensor.mqtt_manager", level="WARNING"):
             make_mqtt().close()
         self.client.disconnect.assert_called_once()
         self.client.loop_stop.assert_called_once()

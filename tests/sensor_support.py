@@ -6,8 +6,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src import sensors
-from src.settings import DEFAULTS
+from airsensor import sensors
+from airsensor.settings import DEFAULTS
 
 
 class SensorTestCase(unittest.TestCase):

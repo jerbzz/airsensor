@@ -122,7 +122,7 @@ class SensorTests(SensorTestCase):
         for enabled, status in ((True, "enabled"), (False, "disabled")):
             with self.subTest(enabled=enabled):
                 driver.get_automatic_self_calibration_enabled.return_value = enabled
-                with self.assertLogs("src.sensors", level="INFO") as logs:
+                with self.assertLogs("airsensor.sensors", level="INFO") as logs:
                     sensors.SCD41Sensor(self.config["scd41"])
                 self.assertTrue(any(f"(ASC): {status}" in line for line in logs.output))
         driver.set_automatic_self_calibration_enabled.assert_not_called()
@@ -132,7 +132,7 @@ class SensorTests(SensorTestCase):
         driver = self.scd.return_value
         driver.get_automatic_self_calibration_enabled.side_effect = ValueError("Invalid CRC")
         driver.measure.return_value = (701, 23.5, 48, 987)
-        with self.assertLogs("src.sensors", level="WARNING") as logs:
+        with self.assertLogs("airsensor.sensors", level="WARNING") as logs:
             sensor = sensors.SCD41Sensor(self.config["scd41"])
         self.assertIn("(ASC): Invalid CRC", logs.output[0])
         self.clock.monotonic.return_value = 180
@@ -227,7 +227,7 @@ class SensorTests(SensorTestCase):
         sensor = sensors.SCD41Sensor(self.config["scd41"])
         sample = (701, 23.5, 48, 987)
         self.scd.return_value.measure.return_value = sample
-        with self.assertLogs("src.sensors", level="INFO") as logs:
+        with self.assertLogs("airsensor.sensors", level="INFO") as logs:
             for now in range(5, 170, 5):
                 self.clock.monotonic.return_value = now
                 sensor.read()
@@ -236,9 +236,9 @@ class SensorTests(SensorTestCase):
                 self.clock.monotonic.return_value = now
                 sensor.read()
         self.assertEqual(logs.output, [
-            "WARNING:src.sensors:SCD41 measurement expired after 12s",
-            "INFO:src.sensors:SCD41 measurements resumed",
-            "INFO:src.sensors:SCD41 thermal settling complete",
+            "WARNING:airsensor.sensors:SCD41 measurement expired after 12s",
+            "INFO:airsensor.sensors:SCD41 measurements resumed",
+            "INFO:airsensor.sensors:SCD41 thermal settling complete",
         ])
 
     def test_scd41_watchdog_is_renewed_by_fresh_measurements(self):
@@ -303,7 +303,7 @@ class PMS5003Tests(SensorTestCase):
         self.assertEqual(driver.set_pin.call_args_list, [call(pin, False), call(pin, True), call(pin, False)])
 
     def test_pm_waiting_polls_are_quiet(self):
-        with self.assertLogs("src.sensors", level="DEBUG") as logs:
+        with self.assertLogs("airsensor.sensors", level="DEBUG") as logs:
             sensor = sensors.PMS5003Sensor(self.config["pms5003"])
             for second in (0, 10, 29, 30, 60, 209, 210, 239):
                 self.clock.monotonic.return_value = second

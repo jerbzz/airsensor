@@ -1,6 +1,6 @@
-#!/usr/bin/env python3
 """Coordinate Airsensor startup, sampling, reporting and shutdown."""
 
+import argparse
 import sys
 import time
 import signal
@@ -8,18 +8,14 @@ import logging
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from math import isfinite
-from pathlib import Path
 from threading import Event
 
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent))
-
-from display import DisplayManager
-from mqtt_manager import MQTTManager, MQTTSetupError
-from reporting import SensorReport
-from sensors import BOARD_VALID_SECONDS, INPUT_VALID_SECONDS, Readings, SensorManager, current_readings
-from settings import ConfigError, load_config
-from version import software_version
+from airsensor.display import DisplayManager
+from airsensor.mqtt_manager import MQTTManager, MQTTSetupError
+from airsensor.reporting import SensorReport
+from airsensor.sensors import BOARD_VALID_SECONDS, INPUT_VALID_SECONDS, Readings, SensorManager, current_readings
+from airsensor.settings import DEFAULT_CONFIG_PATH, ConfigError, load_config
+from airsensor.version import software_version
 
 logger = logging.getLogger(__name__)
 
@@ -246,11 +242,14 @@ def setup_logging(level: str):
     logging.basicConfig(level=level, format="%(name)s - %(levelname)s - %(message)s", stream=sys.stdout)
 
 
-def main():
-    """Entry point"""
+def main(argv=None):
+    """Start the monitor using the selected YAML settings."""
+    parser = argparse.ArgumentParser(prog="python -m airsensor", description=__doc__)
+    parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="YAML settings file (default: %(default)s)")
+    args = parser.parse_args(argv)
 
     try:
-        config = load_config()
+        config = load_config(args.config)
     except ConfigError as error:
         sys.exit(str(error))
 
@@ -265,7 +264,3 @@ def main():
     except Exception as e:
         logger.exception("Fatal error: %s", e)
         sys.exit(1)
-
-
-if __name__ == "__main__":
-    main()

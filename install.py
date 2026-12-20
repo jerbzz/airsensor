@@ -116,7 +116,7 @@ def expose_packaged_drivers(env):
 
 def build(release, config_path):
     """Build and check the candidate before switching the service."""
-    shutil.copytree("src", release / "src")
+    shutil.copytree("airsensor", release / "airsensor")
     shutil.copyfile("requirements.txt", release / "requirements.txt")
     shutil.copyfile("installer/check.py", release / "check.py")
     (release / "config").symlink_to(CONFIG.parent)
