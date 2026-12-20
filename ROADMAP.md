@@ -255,30 +255,50 @@ Physical checks remain pending for 5.5j.
 
 #### 5.5g.2 — Agree freshness rules for each sensor group
 
-- [ ] Trace Enviro+, SCD41 and PMS5003 measurements from acquisition to LCD,
-  logging and MQTT. Distinguish a new sample from a valid cached reading,
-  an expired reading and a failed driver. Include a stalled environmental task.
-- [ ] Compare periodic state reporting with publishing new samples only.
-  Check short reporting intervals, SCD41 settling and expiry, and a full PM
-  sleep, warm-up and recovery cycle. Record the agreed rules for each output.
-  Leave reconnect and stale Home Assistant state policy to 5.5h.
+**Agreed for implementation in 5.5g.4.** Simulations at `5298e2d` showed that
+a stalled environmental read could leave old values on both outputs. A stall
+before the first sample also blocked a healthy PM reading from reaching them.
+
+- [x] Show the latest valid Enviro+ and SCD41 readings on the LCD. At each
+  configured reporting interval, log and publish the latest valid state, even
+  if the SCD41 sample was already reported. Reusing it never resets its age.
+- [x] Use monotonic time for expiry. Start with **5 seconds** for the onboard
+  environmental sample and **1 second** for independently polled light and
+  proximity. Expired fast inputs withhold lux and release any screen hold.
+  Verify these starting limits on the Pi before release.
+- [x] Keep SCD41 validity at **10 seconds** from a new measurement, even if
+  environmental polling stalls. Retain the 20-second measurement timeout,
+  180-second thermal settling period and BME280 diagnostic role when configured.
+- [x] During normal PM sleep and warm-up, keep the last frame and its age on
+  the LCD. Only a fresh frame goes to the log and MQTT, once at the next
+  reporting attempt. Clear the cached frame and report PM offline on failure.
+  Defer any extra expiry rule for indefinitely blocked PM reads.
+- [x] Exclude expired values before display, logging and MQTT. Keep healthy
+  independent readings flowing even before the first environmental sample.
+  Preserve partial readings, zero and new samples equal to previous ones.
+  Reconnect and stale Home Assistant state policy remain in 5.5h.
 
 #### 5.5g.3 — Choose a reading representation
 
-- [ ] Compare the current dictionaries, `TypedDict` and a small `Readings`
-  dataclass against the agreed rules. Show how each preserves an omitted
-  update, explicit failure, fresh zero and repeated equal measurements.
-- [ ] Decide where acquisition times and pending reports belong. Check driver
-  timestamp semantics before using them for expiry. Keep `read_all()` unless
-  changing it simplifies the callers.
+- [x] Choose `Readings(TypedDict, total=False)` to document the existing dictionary
+  keys. An absent key means no update. An explicit `None` means unavailable.
+  A new sample can contain zero or equal the previous one.
+- [x] Store monotonic `acquired_at` on each sample. The SCD41 driver's wall
+  clock timestamp is unsuitable for elapsed time. Keep the latest PM frame
+  and its pending report flag in the loop. Retain synchronous `read_all()`.
 
 #### 5.5g.4 — Implement and verify the agreed lifecycle
 
-- [ ] Implement only the agreed changes. Exercise all four add-on combinations
-  with a simulated clock, including stalled reads, recovery and partial data.
-- **Verify** SCD41 settling and expiry, healthy neighbouring readings and
-  unchanged reporting intervals. Sleeping PM stays on the LCD with its age,
-  faults mark PM offline and each fresh frame reaches MQTT and the log once.
+- [x] Filter the board, independent inputs and SCD41 together before output.
+  Preserve PM through sleep and warm-up. Clear it on failure. Start the LCD
+  on the first result or show No data at the first report if nothing arrives.
+- [x] Verify locally with a simulated clock. All four add-on combinations
+  reported at 10, 30 and 50 seconds through a stalled read, recovery and
+  invalid humidity. Tests cover expiry, SCD41 settling, screen hold release,
+  PM sleep, repeated zero readings, offline reporting and recovery.
+
+**Verified locally.** All 158 tests passed. Pylint scored 9.43/10 with Pi
+driver imports unresolved on Windows. Confirm timing on the Pi in 5.5j.
 
 ### 5.5h — Decide logging and stale-reading behaviour
 

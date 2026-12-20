@@ -7,7 +7,6 @@ import signal
 import logging
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
-from dataclasses import replace
 from math import isfinite
 from pathlib import Path
 from threading import Event
@@ -18,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from display import DisplayManager
 from mqtt_manager import MQTTManager, MQTTSetupError
 from reporting import SensorReport
-from sensors import SensorManager
+from sensors import Readings, SensorManager, current_readings
 from settings import ConfigError, load_config
 from version import software_version
 
@@ -132,36 +131,45 @@ class Airsensor:
         if self.sensors.inputs:
             inputs = SamplingSchedule(self.sensors.read_inputs, self.INPUT_INTERVAL)
 
-        latest = {}
-        last_particles = {}
-        pending_particles = {}
+        latest: Readings = {}
+        latest_inputs = None
+        latest_pm = None
+        pm_pending = False
+        display_ready = False
         if self.display:
             self.display.start_refresh(time.monotonic())
         next_report = time.monotonic() + 10  # Let the sensors settle before the first publication.
         while not self.stopping.is_set():
             now = time.monotonic()
-            controls = inputs.poll(executor, now) if inputs else None
+            new_inputs = inputs.poll(executor, now) if inputs else None
             sample = readings.poll(executor, now)
             pm = particles.poll(executor, now)
+            if new_inputs is not None:
+                latest_inputs = new_inputs
             if sample is not None:
-                latest.update(sample)
-            if pm:
-                last_particles = pending_particles = pm
+                latest = sample
+            if pm is not None and "pms5003" in pm:
+                latest_pm = pm["pms5003"]
+                pm_pending = True
 
-            if self.display and latest and self.display.poll_refresh(now, controls):
-                frame = latest | last_particles
-                if controls is not None:
-                    frame["enviro"] = replace(frame["enviro"], lux=controls.lux)
-                self.display.update(frame)
+            current = current_readings(latest, latest_inputs, now)
+            # Leave the startup screen on the first result or at the first report deadline.
+            if latest or latest_inputs is not None or latest_pm is not None or now >= next_report:
+                display_ready = True
+            controls = current["enviro"] if inputs else None
+            if self.display and display_ready and self.display.poll_refresh(now, controls):
+                self.display.update(current | {"pms5003": latest_pm})
 
-            if now >= next_report and "enviro" in latest:
-                self._publish(latest | pending_particles)
+            if now >= next_report:
+                if pm_pending:
+                    current["pms5003"] = latest_pm
+                self._publish(current)
                 next_report = now + self.update_interval
-                pending_particles = {}
+                pm_pending = False
 
             self.stopping.wait(self.INPUT_INTERVAL)
 
-    def _publish(self, data):
+    def _publish(self, data: Readings):
         """Log and publish only at the configured reporting interval."""
         self._log_readings(data)
 
@@ -169,7 +177,7 @@ class Airsensor:
             self.mqtt.publish_data(data)
 
     @staticmethod
-    def _log_readings(data: dict):
+    def _log_readings(data: Readings):
         """Log available measurements, keeping gas resistance in kilohms."""
         def value(number, unit, decimals=0, scale=1):
             if number is None or not isfinite(number):

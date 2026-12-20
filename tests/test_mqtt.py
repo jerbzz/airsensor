@@ -353,7 +353,7 @@ class MQTTTests(unittest.TestCase):
         """Round only the MQTT payload, including primary and diagnostic temperatures."""
         env = sensors.EnviroData(temperature=-3.456, humidity=48.327, pressure=1001.784,
                                  lux=18.123, oxidising=1000.123, reducing=2000.678, nh3=3000.456)
-        scd = sensors.SCD41Data(co2=701, temperature=21.876, humidity=50.234, timestamp=987)
+        scd = sensors.SCD41Data(co2=701, temperature=21.876, humidity=50.234, acquired_at=987)
         pm = sensors.PMS5003Data(pm1=0, pm25=7, pm10=12)
         for enabled in (False, True):
             with self.subTest(scd41=enabled):

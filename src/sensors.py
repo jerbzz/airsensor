@@ -6,9 +6,14 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import Any
+from typing import Any, TypedDict
 
 logger = logging.getLogger(__name__)
+
+# All acquisition times and expiry checks use the monotonic clock.
+BOARD_VALID_SECONDS = 5
+INPUT_VALID_SECONDS = 1
+SCD41_VALID_SECONDS = 10
 
 
 @dataclass
@@ -16,7 +21,11 @@ class SCD41Data:
     co2: int  # ppm
     temperature: float | None  # °C
     humidity: float | None  # %
-    timestamp: float
+    acquired_at: float
+
+    def is_current(self, now: float) -> bool:
+        """Allow two normal five-second measurement cycles."""
+        return now - self.acquired_at < SCD41_VALID_SECONDS
 
 
 @dataclass
@@ -35,6 +44,7 @@ class EnviroData:
     # Light (LTR559)
     lux: float | None = None
     proximity: int | None = None
+    acquired_at: float | None = None
 
 
 @dataclass
@@ -44,7 +54,28 @@ class PMS5003Data:
     pm1: float | None = None  # μg/m³
     pm25: float | None = None  # μg/m³
     pm10: float | None = None  # μg/m³
-    pm_timestamp: float | None = None  # When PM data was last updated
+    acquired_at: float | None = None
+
+
+class Readings(TypedDict, total=False):
+    """An omitted group has no update. None explicitly marks an unavailable add-on."""
+
+    enviro: EnviroData
+    scd41: SCD41Data | None
+    pms5003: PMS5003Data | None
+
+
+def current_readings(latest: Readings, inputs: EnviroData | None, now: float) -> Readings:
+    """Combine independently timed samples without modifying the originals."""
+    board = latest.get("enviro")
+    if board is None or board.acquired_at is None or now - board.acquired_at >= BOARD_VALID_SECONDS:
+        board = EnviroData()
+
+    if inputs is not None and inputs.acquired_at is not None and now - inputs.acquired_at < INPUT_VALID_SECONDS:
+        board = replace(board, lux=inputs.lux, proximity=inputs.proximity)
+
+    scd = latest.get("scd41")
+    return {"enviro": board, "scd41": scd if scd and scd.is_current(now) else None}
 
 
 class ManagedSensor:
@@ -117,7 +148,6 @@ class ManagedSensor:
 class SCD41Sensor:
     """SCD41 CO2 sensor interface."""
 
-    SAMPLE_VALID_SECONDS = 10
     MEASUREMENT_TIMEOUT_SECONDS = 20
     SETTLING_SECONDS = 180
 
@@ -126,7 +156,6 @@ class SCD41Sensor:
 
         temperature_offset = config["temperature_offset"]
         self.latest = None
-        self.valid_until = 0
         self.last_pressure = None
         self.sensor = SCD4X(quiet=False)
         try:
@@ -169,18 +198,16 @@ class SCD41Sensor:
         if sample is None:
             if now >= self.measurement_deadline:
                 raise TimeoutError(f"No new SCD41 measurement for {self.MEASUREMENT_TIMEOUT_SECONDS} seconds")
-            return self.latest if now < self.valid_until else None
+            return self.latest if self.latest and self.latest.is_current(now) else None
 
-        co2, temperature, humidity, timestamp = sample
+        co2, temperature, humidity, _ = sample
         settled = now >= self.settled_at
         self.latest = SCD41Data(
             co2=int(co2),
             temperature=temperature if settled else None,
             humidity=humidity if settled else None,
-            timestamp=timestamp,
+            acquired_at=now,
         )
-        # Allow two normal five-second cycles before discarding a stalled reading.
-        self.valid_until = now + self.SAMPLE_VALID_SECONDS
         self.measurement_deadline = now + self.MEASUREMENT_TIMEOUT_SECONDS
         return self.latest
 
@@ -228,7 +255,7 @@ class PMS5003Sensor:
             pm1=frame.pm_ug_per_m3(1.0),
             pm25=frame.pm_ug_per_m3(2.5),
             pm10=frame.pm_ug_per_m3(10),
-            pm_timestamp=time.time(),
+            acquired_at=time.monotonic(),
         )
         if self.sleep_enabled:
             self.driver.set_pin(self.enable_pin, False)
@@ -359,9 +386,9 @@ class EnviroSensor:
     def __init__(self, *sensors: ManagedSensor):
         self.sensors = sensors
 
-    def read(self, inputs: EnviroData | None = None) -> EnviroData:
-        """Copy the last completed input sample before adding slower measurements."""
-        data = replace(inputs) if inputs is not None else EnviroData()
+    def read(self) -> EnviroData:
+        """Count time spent waiting on any onboard driver towards the sample age."""
+        data = EnviroData(acquired_at=time.monotonic())
         for sensor in self.sensors:
             sensor.read_into(data)
         return data
@@ -390,7 +417,6 @@ class SensorManager:
         ]
         light = ManagedSensor("LTR559", LTR559Sensor)
         self.inputs = None
-        self.latest_inputs = None
         if fast_inputs:
             self.inputs = EnviroSensor(light)
         else:
@@ -398,19 +424,18 @@ class SensorManager:
         self.enviro = EnviroSensor(*board)
 
     def read_inputs(self) -> EnviroData:
-        """Publish a whole snapshot so a simultaneous board read never sees half a sample."""
-        self.latest_inputs = self.inputs.read()
-        return self.latest_inputs
+        """Read light and proximity independently of the slower board sensors."""
+        return self.inputs.read()
 
-    def read_environment(self) -> dict[str, Any]:
+    def read_environment(self) -> Readings:
         """Read the board and check whether the SCD41 has a new sample."""
-        enviro = self.enviro.read(self.latest_inputs)
+        enviro = self.enviro.read()
         return {
             "enviro": enviro,
             "scd41": self.scd41.read(pressure=enviro.pressure) if self.scd41 else None,
         }
 
-    def read_particles(self) -> dict[str, PMS5003Data | None]:
+    def read_particles(self) -> Readings:
         """Omit the update while waiting. An explicit None reports a sensor outage."""
         if self.pms5003 is None:
             return {"pms5003": None}
@@ -419,9 +444,12 @@ class SensorManager:
             return {}
         return {"pms5003": sample}
 
-    def read_all(self) -> dict[str, Any]:
-        """Read both scheduled groups synchronously using the latest inputs."""
-        return self.read_environment() | self.read_particles()
+    def read_all(self) -> Readings:
+        """Read each group once and apply the same expiry rules as the main loop."""
+        environment = self.read_environment()
+        particles = self.read_particles()
+        inputs = self.read_inputs() if self.inputs else None
+        return current_readings(environment, inputs, time.monotonic()) | particles
 
     def close(self):
         """Clean shutdown of all sensors"""

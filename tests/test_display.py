@@ -67,7 +67,7 @@ class DisplayTests(unittest.TestCase):
         del self.display._render_pm
         self.display.fonts["large"] = Mock()
         for value, colour in ((11, (0, 255, 0)), (12, (255, 255, 0)), (34, (255, 255, 0)), (35, (255, 0, 0))):
-            sample = SimpleNamespace(pm1=None, pm25=value, pm10=None, pm_timestamp=None)
+            sample = SimpleNamespace(pm1=None, pm25=value, pm10=None, acquired_at=None)
             self.check_colours("pm", {"pms5003": sample}, {str(value): colour})
             self.check_colours("summary", {"pms5003": sample}, {f"PM2.5: {value} μg/m³": colour})
 
@@ -100,9 +100,9 @@ class DisplayTests(unittest.TestCase):
         """Inspect the LCD text without comparing fonts or pixels."""
         del self.display._render_pm  # Use the real renderer for this test.
         self.display.fonts["large"] = Mock()
-        sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, pm_timestamp=1000)
+        sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, acquired_at=1000)
         for age, expected in ((0, "Live"), (2.9, "Live"), (3, "3s"), (10, "10s"), (181, "3:01")):
-            with self.subTest(age=age), patch("time.time", return_value=1000 + age):
+            with self.subTest(age=age), patch("time.monotonic", return_value=1000 + age):
                 self.display.draw.text.reset_mock()
                 self.display.update({"pms5003": sample})
                 labels = [call.args[1] for call in self.display.draw.text.call_args_list]

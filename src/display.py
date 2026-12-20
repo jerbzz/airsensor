@@ -4,9 +4,12 @@
 import time
 import logging
 from math import isfinite
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
+
+if TYPE_CHECKING:
+    from sensors import Readings
 
 
 logger = logging.getLogger(__name__)
@@ -161,7 +164,7 @@ class DisplayManager:
             self._next_refresh = now + self.REFRESH_INTERVAL
         return True
 
-    def _select_screen(self, data):
+    def _select_screen(self, data: "Readings"):
         """Keep a held screen selected even if its readings disappear."""
         for _ in self.screens:
             name = self.screens[self.current_screen]
@@ -172,7 +175,7 @@ class DisplayManager:
             self.next_screen()
         return None
 
-    def update(self, data: dict[str, Any]):
+    def update(self, data: "Readings"):
         """Update display with current sensor data"""
         if not self.disp or not self.screens:
             return
@@ -197,7 +200,7 @@ class DisplayManager:
         self.disp.display(self.img)
 
     @staticmethod
-    def _is_screen_available(screen_name: str, data: dict[str, Any]) -> bool:
+    def _is_screen_available(screen_name: str, data: "Readings") -> bool:
         """Skip screens with no usable readings."""
         scd = data.get("scd41")
         pm = data.get("pms5003")
@@ -237,7 +240,7 @@ class DisplayManager:
     def _title(self, title, size="small"):
         self.draw.text((5, 2), title, font=self.fonts[size], fill=LIGHT_GREY)
 
-    def _render_co2(self, data: dict[str, Any]):
+    def _render_co2(self, data: "Readings"):
         """Render main CO2 screen (large CO2 value)"""
         scd41 = data.get('scd41')
         co2 = scd41.co2
@@ -256,7 +259,7 @@ class DisplayManager:
         temp_text = f"{_text(scd41.temperature, '°C', 1)}  {_text(scd41.humidity, '%')}"
         self.draw.text((80, 58), temp_text, font=self.fonts['tiny'], fill=GREY)
 
-    def _render_temp(self, data: dict[str, Any]):
+    def _render_temp(self, data: "Readings"):
         """Keep either measurement visible when the other is missing."""
         self._title("Temperature & Humidity")
 
@@ -271,14 +274,14 @@ class DisplayManager:
             self.draw.text((90, y + 12), humidity, font=self.fonts['medium'], fill=LIGHT_BLUE)
             y += 30
 
-    def _render_pm(self, data: dict[str, Any]):
+    def _render_pm(self, data: "Readings"):
         """Render particulate matter screen"""
         pms = data.get('pms5003')
         self._title("Particulate Matter")
 
         # Show data age if available
-        if _valid(pms.pm_timestamp):
-            age_seconds = max(0, time.time() - pms.pm_timestamp)
+        if _valid(pms.acquired_at):
+            age_seconds = max(0, time.monotonic() - pms.acquired_at)
             if age_seconds < 3:
                 age_text = "Live"
                 age_colour = GREEN
@@ -304,7 +307,7 @@ class DisplayManager:
         if _valid(pms.pm10):
             self.draw.text((85, y), f"PM10: {pms.pm10:.0f}", font=self.fonts['tiny'], fill=DARK_GREY)
 
-    def _render_gas(self, data: dict[str, Any]):
+    def _render_gas(self, data: "Readings"):
         """Render gas sensor screen"""
         enviro = data.get('enviro')
 
@@ -319,7 +322,7 @@ class DisplayManager:
             text = f"{label}: {_text(value, ' Ω')}"
             self.draw.text((5, 22 + index * 18), text, font=self.fonts['small'], fill=colour)
 
-    def _render_baro(self, data: dict[str, Any]):
+    def _render_baro(self, data: "Readings"):
         """Render weather/pressure screen"""
         enviro = data.get('enviro')
 
@@ -332,7 +335,7 @@ class DisplayManager:
         if _valid(enviro.lux):
             self.draw.text((5, 58), f"Light: {enviro.lux:.1f} lux", font=self.fonts['tiny'], fill=YELLOW)
 
-    def _render_summary(self, data: dict[str, Any]):
+    def _render_summary(self, data: "Readings"):
         """Render all-in-one summary screen"""
         scd41 = data.get('scd41')
         pms = data.get('pms5003')

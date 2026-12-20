@@ -6,9 +6,12 @@ import logging
 from pathlib import Path
 from re import fullmatch
 from threading import Lock
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
+
+if TYPE_CHECKING:
+    from sensors import Readings
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +156,7 @@ class MQTTManager:
         if self.client.publish(topic, payload, **options).rc != mqtt.MQTT_ERR_SUCCESS:
             raise RuntimeError(f"Could not publish {topic}")
 
-    def publish_data(self, data: dict[str, Any]):
+    def publish_data(self, data: "Readings"):
         """Send current state before announcing availability."""
         with self._publish_lock:
             if self._first_report_pending is None or not self.client.is_connected():

@@ -94,7 +94,7 @@ class SensorTests(SensorTestCase):
         sensor.bus.close.assert_called_once()
 
     def test_scd41_measurement(self):
-        """Use the driver's temperature directly and retain the sensor timestamp."""
+        """Use the driver's temperature directly and record monotonic acquisition time."""
         manager = self.manager(scd=True)
         driver = self.scd.return_value
         driver.measure.return_value = (701, 23.56, 48.32, 987)
@@ -103,7 +103,7 @@ class SensorTests(SensorTestCase):
         self.assertEqual(sample.co2, 701)
         self.assertEqual(sample.temperature, 23.56)
         self.assertEqual(sample.humidity, 48.32)
-        self.assertEqual(sample.timestamp, 987)
+        self.assertEqual(sample.acquired_at, 180)
 
     def test_scd41_applies_native_offset_before_starting(self):
         """Set the native temperature offset and altitude before sampling."""
@@ -176,7 +176,7 @@ class SensorTests(SensorTestCase):
         self.assertEqual(sample.pm1, 3)
         self.assertEqual(sample.pm25, 7)
         self.assertEqual(sample.pm10, 12)
-        self.assertEqual(sample.pm_timestamp, 1000)
+        self.assertEqual(sample.acquired_at, 0)
 
     def test_scd41_retains_a_sample_only_while_waiting_for_the_next_one(self):
         """One-second polling must neither flicker nor hide a stalled sensor."""
@@ -280,7 +280,7 @@ class PMS5003Tests(SensorTestCase):
             self.assertIsNone(sensor.read())
         driver.read.assert_called_once()
         self.clock.monotonic.return_value = 240
-        self.assertEqual(sensor.read().pm_timestamp, 9000)
+        self.assertEqual(sensor.read().acquired_at, 240)
         pin = driver._pin_enable
         self.assertEqual(driver.set_pin.call_args_list, [call(pin, False), call(pin, True), call(pin, False)])
 

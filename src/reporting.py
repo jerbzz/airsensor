@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass
 from math import isfinite
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sensors import Readings
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,7 @@ class SensorReport:
         yield Measurement("red", "Reducing Gases", "Ω", icon="mdi:molecule", field="reducing", digits=None)
         yield Measurement("nh3", "Ammonia", "Ω", icon="mdi:molecule", digits=None)
 
-    def prepare(self, data):
+    def prepare(self, data: "Readings"):
         """Return measurements and readiness, omitting groups still waiting for a new sample."""
         availability = {
             topic: False for topic in self.availability_topics

@@ -93,12 +93,12 @@ class SensorManagerTests(SensorTestCase):
         self.scd.assert_not_called()
         self.pm.assert_not_called()
 
-    def test_fast_inputs_share_a_snapshot_with_normal_readings(self):
+    def test_read_all_collects_fast_inputs_once(self):
         """Only one group reads the light driver, even during recovery."""
         manager = self.configured_manager(fast_inputs=True)
-        self.assertEqual(manager.read_inputs().proximity, 42)
-        self.bme.update_sensor.assert_not_called()
         first = manager.read_all()["enviro"]
+        self.assertEqual(first.proximity, 42)
+        self.assertIsNone(manager.read_environment()["enviro"].lux)
         self.assertEqual(first.lux, 18)
         self.light.update_sensor.assert_called_once()
         self.light.get_lux.assert_called_once_with(passive=True)
