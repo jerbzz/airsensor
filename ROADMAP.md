@@ -136,17 +136,12 @@ safety categories from these cross-sensitive channels.
   - **Fresh SD-card install verified on the Pi Zero 2 W.** The installer completed and the LCD worked after reboot. On kernel `6.18.65+rpt-rpi-v8`, standard SPI setup had assigned GPIO9 to SPI0 MISO. The installer adds `dtoverlay=spi0-2cs,no_miso` when needed and defers service startup until reboot when that change is pending.
   - **Repeat install verified on `13f1dc2`.** The installer exposed only the required OS Python packages to the venv. The run completed without the PyYAML or `types-seaborn` messages, and the LCD worked without a reboot.
   - **Verified locally and in GitHub Actions.** At `600a183`, all 136 local unit tests passed and GitHub Actions unit tests and lint passed. Installer coverage includes the first-install wizard, unattended flags, preserved and migrated YAML, and failure before switching releases. Wheel resolution was verified for Python 3.11 and 3.13 on ARM64 and armhf. The OS supplies SPI on both architectures and also Pillow and NumPy on armhf.
-  - **Pi checks pending.** At `600a183`, confirm that a repeat install with the hardware ready omits the reboot prompt. Enable the PMS5003 with `pms5003.serialport` omitted and confirm fresh frames via `/dev/serial0`. Verify the wizard with both optional sensors on a fresh card, then verify that an upgrade from a previous release preserves the saved YAML and keeps the previous release available.
+  - **Pi follow-up.** See 5.5j for the installed upgrade results and the checks carried forward to Phase 6.
 ## Phase 5.5 — Simplification and maintainability
 
-**In progress.** Work through one stage at a time. The review baseline is `4d2e6ee`
-with 137 local unit tests passing. Keep existing YAML, entity IDs, topics and
-local operation during MQTT outages. Agree any change in behaviour separately.
-
-For each stage, review the diff, add regression tests for changed behaviour and
-run `python -m unittest discover -s tests -v`. Record unit tests, lint and Pi
-checks separately, including anything still pending. Where a stage compares
-designs, keeping the current approach is a valid outcome. Record why.
+**Completed 21 December 2026.** The review began at `4d2e6ee` with 137 passing
+tests. The stage notes record results at each revision. See 5.5j for the
+consolidated verification at `d90f6ae` and remaining release checks.
 
 ### 5.5a — Remove unused code
 
@@ -368,25 +363,86 @@ Home Assistant during 5.5j.
   loaded each application module once from the expected checkout or simulated
   release. Verified preflight, default and explicit settings, dirty checkout
   version and simulated tagged and untagged revision files.
-- [ ] After commit, check `git archive` stamps `airsensor/REVISION`. After push,
-  return the Pi to installed mode before updating the old development checkout.
-  Run the installer and verify startup, settings and revision in both modes
-  before the full hardware checks in 5.5j.
+- [x] Verified `git archive` stamped `airsensor/REVISION` at `d90f6ae`. The Pi
+  upgraded from `cfaebfd` using the standard installer. The settings checksum
+  stayed identical. Both systemd and Home Assistant reported the new revision.
+- [ ] Verify the development override on a Pi if a checkout is used. The
+  current Pi runs the installed release. Development mode was simulated locally.
 
 ### 5.5j — Verify the consolidated application
 
-- [ ] Record the revision, full unit suite and lint results. Review outstanding
-  Phase 5 Pi checks and list any remaining gaps before tagged release testing.
-- [ ] On the Pi, check cold boot, LCD rotation and gestures during a slow PM
-  read, sensor recovery, SCD41 settling, clean shutdown and service restart.
-- [ ] Interrupt MQTT and confirm local operation. On reconnect, check all 13
-  entities with both add-ons enabled, availability order and one publication
-  per fresh PM frame at the broker. Record observations against the revision.
+- [x] **Unit tests at `d90f6ae`.** All 171 passed locally on Windows using
+  `python -m unittest discover -s tests -v`. Installer tests needed permission
+  to create hard links in temporary directories.
+- [x] **Lint.** Pylint scored 9.45/10 across tracked Python files, above
+  the 9.0 threshold. Pi hardware imports remain unresolved on Windows.
+
+**Pi verification on 20–21 December 2026, installed revision `d90f6ae`.**
+
+- [x] Confirmed LCD rotation, hold, withdrawal and refresh. Covering the light
+  sensor produced zero lux in Home Assistant. Other measurements continued.
+- [x] Verified all 13 entities, including both BME280 diagnostics. A nine-minute
+  MQTT capture contained 27 reports per environmental measurement and three
+  PM frames. Each frame appeared once, with all values before PM availability.
+- [x] During a 150-second MQTT interruption, the LCD kept working and the
+  service did not restart. All 13 entities became unavailable. Ten recovered
+  at 13:41:09 GMT and the three PM entities followed at 13:43:09.
+- [x] A normal stop exited with status 0, switched off the LCD backlight and
+  left GPIO24 low. All entities became unavailable immediately. Restarting
+  the service drove GPIO24 high and launched the same installed revision.
+- [x] After the 13:48:37 GMT restart, Home Assistant received CO2 and seven
+  onboard readings at 13:48:51, all three PM readings at 13:49:31 and SCD41
+  temperature and humidity at 13:51:51 after thermal settling.
+- [x] Cold boot started the service automatically with zero restarts, the LCD
+  on and GPIO24 high. Home Assistant received eight entities at 13:53:51 GMT,
+  all three PM readings at 13:54:31 and SCD41 temperature and humidity at
+  13:56:52. All 13 entities recovered without intervention.
+- [x] During a 25-second PMS5003 delay, the LCD refreshed and gestures worked.
+  Home Assistant recorded all ten other measurements at 14:20:11 GMT. All
+  entities stayed available. Airsensor warned once at 10.1 seconds, completed
+  the read in 25.1 seconds and queued the fresh frame with the 14:20:31
+  report. PM2.5 and PM10 both fell from 1 to 0 µg/m³. PM1 stayed at zero.
+  The normal service resumed automatically after the test. All 13 entities
+  were available again by 14:25:32 after SCD41 thermal settling.
+- [x] Injected one empty PMS5003 serial read at 14:38:51 GMT. Only the three
+  PM entities became unavailable in Home Assistant, from 14:39:02 to 14:40:42.
+  All ten other measurements continued updating. LCD refresh and gestures
+  worked throughout. Airsensor reinitialised the driver after 60 seconds,
+  received a fresh frame at 14:40:32 and reported it ten seconds later.
+  After the normal service resumed, all 13 entities were back by 14:46:22.
+- [x] Monitored 24 hours from 16:08:26 GMT on 20 December. All 289 samples
+  showed the same active process, zero restarts, seven threads and 21 open
+  file descriptors. RSS stayed within 48,440–48,444 KiB, CPU averaged 5.28%
+  of one core and swap usage stayed at zero. The Airsensor journal was empty
+  at WARNING level.
+- [x] The only availability gap coincided with Home Assistant restarting on
+  21 December. Home Assistant started at 09:54:27 GMT, recorded all ten
+  environmental readings at 09:54:28 and all three PM readings at 09:58:09.
+- [x] After 24 hours the LCD rotated normally and readings refreshed while
+  held for over 30 seconds. Withdrawal advanced the screen and rotation resumed.
+
+**Phase 5 review and release checks.** The installed upgrade preserved the
+YAML checksum and produced fresh PM frames on `/dev/serial0`. Phase 6 should
+verify the following on tagged builds.
+
+- [ ] Run the fresh-card wizard with both optional sensors. Omit
+  `pms5003.serialport` to verify the default and repeat the install with
+  hardware ready to confirm there is no unnecessary reboot prompt.
+- [ ] Verify that a tagged upgrade preserves the YAML, retains the previous
+  release and allows rollback. The development upgrade did not test rollback.
+- [ ] Exercise the five-second onboard and one-second light/proximity expiry
+  limits with stalled reads on the Pi. Normal operation and the delayed PM
+  read did not force either deadline.
 
 ## Phase 6 and beyond
 
 - **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
 - **6.5** - clean up documentation - "less is more"
+- [ ] **Post-release Pi check — SCD41 failure and recovery.** Simulate a
+  missed reading and a sustained outage. Check the 12-second freshness limit
+  and 20-second timeout, LCD and Home Assistant behaviour, and continued
+  operation of the other sensors. Confirm CO₂ returns automatically and
+  temperature and humidity resume after thermal settling.
 - **7 — Display improvements**
   - Improve the appearance of the LCD screens.
   - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
