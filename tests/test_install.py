@@ -1,6 +1,8 @@
 """Exercise installer decisions without modifying the host system."""
 
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,6 +14,41 @@ import install
 from airsensor.settings import load_config
 
 
+@unittest.skipUnless(shutil.which("bash"), "Requires Bash")
+class DownloadTests(unittest.TestCase):
+    """Exercise the shell wrapper without a Pi, network or root privileges."""
+
+    def _run_wrapper(self, *args):
+        script = Path("install.sh").read_text(encoding="utf-8")
+        stubs = """
+            grep() { return 0; }
+            curl() { echo "$2"; }
+            tar() { cat; }
+            sudo() { echo "$@"; }
+        """
+        return subprocess.run(["bash", "-c", stubs + script, "install.sh", *args],
+                              capture_output=True, text=True, check=False)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "Installer refuses root")
+    def test_embedded_release_matches_readme(self):
+        """Keep the documented installer and the archive on the same tag."""
+        result = self._run_wrapper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        url = next(line for line in result.stdout.splitlines() if line.startswith("https://"))
+        prefix = "https://codeload.github.com/jerbzz/airsensor/tar.gz/refs/tags/"
+        self.assertTrue(url.startswith(prefix))
+        tag = url.removeprefix(prefix)
+        self.assertIn(f"/refs/tags/{tag}/install.sh", Path("README.md").read_text(encoding="utf-8"))
+        self.assertIn("/usr/bin/python3 -I install.py", result.stdout.splitlines())
+
+    def test_old_options_stop_before_download(self):
+        """Avoid silently ignoring a requested sensor."""
+        result = self._run_wrapper("--scd41")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("without arguments", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+
 class InstallerTests(unittest.TestCase):
     """Run installer code with temporary paths and mocked native commands."""
 
@@ -21,7 +58,7 @@ class InstallerTests(unittest.TestCase):
         self.config = self.directory / "config.yaml"
         self.legacy = self.directory / "legacy.yaml"
 
-    def _run_wizard(self, *flags, interactive=True, answers=()):
+    def _run_wizard(self, interactive=True, answers=()):
         """Run the CLI through settings publication with native tools mocked."""
         model = self.directory / "model"
         model.write_bytes(b"Raspberry Pi Zero 2 W\0")
@@ -32,7 +69,7 @@ class InstallerTests(unittest.TestCase):
 
         with (patch.object(install, "MODEL", model), patch.object(install, "ROOT", self.directory),
               patch.object(install, "CONFIG", self.config), patch.object(install, "LEGACY", self.legacy),
-              patch.object(sys, "argv", ["install.py", *flags]),
+              patch.object(sys, "argv", ["install.py"]),
               patch.object(sys.stdin, "isatty", return_value=interactive),
               patch.object(sys.stdout, "isatty", return_value=interactive),
               patch("builtins.input", side_effect=answers) as prompt,
@@ -136,54 +173,53 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(config["pms5003"]["enabled"])
         self.assertFalse(config["scd41"]["enabled"])
 
-    def test_unattended_flags_enable_both_sensors_without_prompting(self):
-        """Explicit flags suppress prompts even when a terminal is available."""
-        prompt, hardware = self._run_wizard("--pms5003", "--scd41")
-        prompt.assert_not_called()
+    def test_wizard_enables_both_sensors(self):
+        """Both Yes answers enable the sensors and configure the UART."""
+        prompt, hardware = self._run_wizard(answers=("y", "y"))
+        self.assertEqual(prompt.call_count, 2)
         hardware.assert_called_once_with(True)
         config = load_config(self.config)
         self.assertTrue(config["pms5003"]["enabled"])
         self.assertTrue(config["scd41"]["enabled"])
 
     def test_scd41_alone_leaves_uart_alone(self):
-        """An unattended SCD41 install needs only the usual I2C setup."""
-        prompt, hardware = self._run_wizard("--scd41", interactive=False)
-        prompt.assert_not_called()
+        """An SCD41 install needs only the usual I2C setup."""
+        prompt, hardware = self._run_wizard(answers=("n", "y"))
+        self.assertEqual(prompt.call_count, 2)
         hardware.assert_called_once_with(False)
         config = load_config(self.config)
         self.assertFalse(config["pms5003"]["enabled"])
         self.assertTrue(config["scd41"]["enabled"])
 
-    def test_unattended_defaults_skip_prompts(self):
-        """Support both a non-terminal launch and an explicit non-interactive run."""
-        for flags, interactive in (((), False), (("--non-interactive",), True)):
-            with self.subTest(flags=flags):
-                prompt, hardware = self._run_wizard(*flags, interactive=interactive)
-                prompt.assert_not_called()
-                hardware.assert_called_once_with(False)
-                self.assertEqual(self.config.read_bytes(), install.DEFAULT_CONFIG.read_bytes())
-                self.config.unlink()
+    def test_no_terminal_uses_defaults(self):
+        """Never take over the serial port without consent."""
+        prompt, hardware = self._run_wizard(interactive=False)
+        prompt.assert_not_called()
+        hardware.assert_called_once_with(False)
+        self.assertEqual(self.config.read_bytes(), install.DEFAULT_CONFIG.read_bytes())
+
+    def test_removed_options_are_rejected(self):
+        """Reject stale commands before preparing the system."""
+        for flag in ("--pms5003", "--scd41", "--non-interactive", "--pms5003-uart"):
+            with self.subTest(flag=flag), patch.object(sys, "argv", ["install.py", flag]):
+                with self.assertRaisesRegex(SystemExit, "without arguments"):
+                    install.main()
 
     def test_existing_or_migrated_yaml_is_preserved_byte_for_byte(self):
         """Skip the wizard for migration and prefer live settings on repeat runs."""
         legacy = b"# legacy settings\r\ngeneral:\r\n  update_interval: 60\r\n"
         self.legacy.write_bytes(legacy)
-        prompt, hardware = self._run_wizard("--pms5003", "--scd41")
+        prompt, hardware = self._run_wizard()
         prompt.assert_not_called()
         hardware.assert_called_once_with(False)
         self.assertEqual(self.config.read_bytes(), legacy)
         self.assertEqual(self.legacy.read_bytes(), legacy)
 
-        edited = b"# settings edited after migration\ngeneral:\n  update_interval: 30\n"
+        edited = b"# settings edited after migration\npms5003:\n  enabled: true\n  serialport: /dev/ttyUSB0\n"
         self.config.write_bytes(edited)
-        prompt, hardware = self._run_wizard("--pms5003", "--scd41")
+        prompt, hardware = self._run_wizard()
         prompt.assert_not_called()
         hardware.assert_called_once_with(False)
-        self.assertEqual(self.config.read_bytes(), edited)
-
-        prompt, hardware = self._run_wizard("--pms5003-uart")
-        prompt.assert_not_called()
-        hardware.assert_called_once_with(True)
         self.assertEqual(self.config.read_bytes(), edited)
 
     def test_native_packages_use_prebuilt_drivers_on_both_architectures(self):

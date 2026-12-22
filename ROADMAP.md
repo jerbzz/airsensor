@@ -436,7 +436,12 @@ verify the following on tagged builds.
 
 ## Phase 6 and beyond
 
-- **6** - Follow the documented install, upgrade and rollback steps using tagged versions. Verify cold boot and fresh readings before release.
+- **6a** - Implemented tagged downloads in `install.sh` and documented manual
+  rollback between compatible v2 releases. Before each release, match the
+  embedded version in `install.sh` and the README download URL to the new tag.
+- **6b** - Test the published release candidate on the Pi using the checks
+  above. Confirm the installed version, cold boot and fresh readings.
+- **6c** - Verify the final tag and publish the stable release.
 - **6.5** - clean up documentation - "less is more"
 - [ ] **Post-release Pi check — SCD41 failure and recovery.** Simulate a
   missed reading and a sustained outage. Check the 12-second freshness limit

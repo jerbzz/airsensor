@@ -1,6 +1,5 @@
 """Install a staged Airsensor release on Raspberry Pi OS."""
 
-import argparse
 import os
 import shutil
 import subprocess
@@ -69,10 +68,8 @@ def ask_to_enable(question):
         print("Please answer yes or no.")
 
 
-def new_sensor_settings(args):
-    """Use explicit choices for unattended installs and prompt on a terminal."""
-    if args.non_interactive or args.pms5003 or args.scd41 or args.pms5003_uart:
-        return args.pms5003, args.scd41
+def new_sensor_settings():
+    """Ask about optional sensors on a terminal and otherwise use the defaults."""
     if sys.stdin.isatty() and sys.stdout.isatty():
         pms5003 = ask_to_enable("Use a PMS5003 on the Enviro+ socket? This disables the serial login console.")
         scd41 = ask_to_enable("Use an SCD41 CO2 sensor?")
@@ -255,14 +252,8 @@ def install_release(pms5003_uart, staged_config=None):
 
 def main():
     """Install from the root of the downloaded source tree."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pms5003", action="store_true",
-                        help="On fresh installs, enable the PMS5003 and replace the GPIO serial console with it.")
-    parser.add_argument("--scd41", action="store_true", help="On fresh installs, enable the SCD41.")
-    parser.add_argument("--non-interactive", action="store_true", help="Skip the optional sensor prompts.")
-    parser.add_argument("--pms5003-uart", action="store_true",
-                        help="Enable the GPIO UART and disable its serial login console without changing YAML.")
-    args = parser.parse_args()
+    if len(sys.argv) > 1:
+        raise SystemExit("Run install.sh without arguments.")
     if not MODEL.is_file() or b"Raspberry Pi" not in MODEL.read_bytes():
         raise SystemExit("Run install.sh on your Raspberry Pi.")
     if os.geteuid():  # pylint: disable=no-member  # The Raspberry Pi check above requires Linux.
@@ -277,16 +268,14 @@ def main():
     elif migrating:
         print(f"Migrating saved settings from {LEGACY}.", flush=True)
     else:
-        pms5003, scd41 = new_sensor_settings(args)
+        pms5003, scd41 = new_sensor_settings()
         print(f"Fresh settings: PMS5003 {'enabled' if pms5003 else 'disabled'}, "
               f"SCD41 {'enabled' if scd41 else 'disabled'}.", flush=True)
-    if (existing or migrating) and (args.pms5003 or args.scd41):
-        print("--pms5003 and --scd41 apply only to fresh configurations.", flush=True)
 
     os.umask(0o022)
     prepare_system()
     if existing:
-        install_release(args.pms5003_uart)
+        install_release(False)
     else:
         with tempfile.TemporaryDirectory(dir=CONFIG.parent) as temporary:
             directory = Path(temporary)
@@ -294,7 +283,7 @@ def main():
             directory.chmod(0o750)
             source = LEGACY if migrating else DEFAULT_CONFIG
             staged = stage_settings(directory, source, pms5003, scd41)
-            install_release(pms5003 or args.pms5003_uart, staged)
+            install_release(pms5003, staged)
 
 
 if __name__ == "__main__":

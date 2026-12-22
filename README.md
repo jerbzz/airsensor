@@ -37,16 +37,19 @@ A system to collect data from the Pimoroni Enviro+ and deliver it to HomeAssista
 4. Power on the Pi
 5. Connect to the Pi over SSH, or using Raspberry Pi Connect
 
-### 2. Install or update the v2 test version
+### 2. Install or update Airsensor
 
-Run as your usual Pi user. Review [install.sh](install.sh) and [install.py](install.py) first.
+Run as your usual Pi user. Before upgrading v2, [record the current release path](#manual-rollback).
+Use the installer from the [v2 tag](https://github.com/jerbzz/airsensor/tags) you want.
+The example uses the planned first release candidate and will work once that tag is published.
+Review [install.sh](install.sh) and [install.py](install.py) for your chosen version first.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/v2/install.sh -o airsensor-install.sh &&
+curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/refs/tags/v2.0.0-rc.1/install.sh -o airsensor-install.sh &&
 bash airsensor-install.sh
 ```
 
-This downloads the latest v2 branch and enables I²C and SPI. It configures
+This downloads the selected release and enables I²C and SPI. It configures
 SPI0 with `no_miso` so the Enviro+ LCD can use GPIO9. If that overlay was just
 added or GPIO9 is still assigned to SPI0 MISO, the installer enables Airsensor
 to start on the next boot. It asks you to reboot when the SPI0 overlay or
@@ -64,14 +67,6 @@ On a fresh install the installer asks whether to enable a PMS5003 and an SCD41.
 Press Enter to answer No to either question. Choosing the PMS5003 enables the
 GPIO UART and disables the serial login console, so run that setup over SSH
 or from a local terminal.
-
-For unattended installs, use `--pms5003` and `--scd41` to enable either or both
-in the new configuration. Supplying either flag skips the prompts. To keep
-both sensors off without prompting, use `--non-interactive` or run without a
-terminal. For an existing installation,
-`--pms5003-uart` configures just the UART. Enable the sensor separately in YAML
-and check that `pms5003.serialport` points to the header UART. The default is
-`/dev/serial0`. An explicitly configured port is used as written.
 
 ### 3. Check settings
 
@@ -92,6 +87,25 @@ Set `mqtt.enabled`, `scd41.enabled` and `pms5003.enabled` as needed.
 Home Assistant requires an MQTT broker and its MQTT integration.
 
 ## Configuration
+
+### Adding a PMS5003 later
+
+You can use the Enviro+ socket without reinstalling Airsensor.
+
+1. Power down the Pi, connect the PMS5003 and start the Pi again.
+2. Over SSH or from a local terminal, run `sudo raspi-config` and select
+   **Interface Options → Serial Port**. Answer **No** to serial login and
+   **Yes** to enabling the serial port hardware. Finish and reboot.
+3. Run `sudoedit /etc/airsensor/config.yaml`. Set `enabled: true` in the
+   existing `pms5003` section or add the section below. Omit `serialport`
+   to use the default `/dev/serial0`.
+
+   ```yaml
+   pms5003:
+     enabled: true
+   ```
+
+4. Run `sudo systemctl restart airsensor` and check for fresh PM readings after warm-up.
 
 ### SCD41 Settings
 
@@ -363,6 +377,29 @@ unit as `/opt/airsensor-v2/original.service` on migration.
 sudo systemctl status airsensor --no-pager
 sudo journalctl -u airsensor -n 50 --no-pager
 ```
+
+### Manual rollback
+
+Before upgrading v2, record the path printed by this command.
+
+```bash
+readlink -e /opt/airsensor-v2/current
+```
+
+To return to a compatible v2 release, replace the example path below with the
+recorded path. This restores the application and its Python environment.
+The service file, shared YAML and Pi hardware settings stay unchanged.
+
+```bash
+previous=/opt/airsensor-v2/release-EXAMPLE
+test -x "$previous/venv/bin/python" &&
+sudo systemctl stop airsensor &&
+sudo ln -sfnT "$previous" /opt/airsensor-v2/current &&
+sudo systemctl start airsensor &&
+sudo systemctl status airsensor --no-pager
+```
+
+Check the journal and confirm fresh readings on the LCD and in Home Assistant.
 
 ### Diagnostic logging
 
