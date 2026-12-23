@@ -260,7 +260,7 @@ before the first sample also blocked a healthy PM reading from reaching them.
 - [x] Use monotonic time for expiry. Start with **5 seconds** for the onboard
   environmental sample and **1 second** for independently polled light and
   proximity. Expired fast inputs withhold lux and release any screen hold.
-  Verify these starting limits on the Pi before release.
+  See the post-release Pi checks for verification with stalled reads.
 - [x] Expire SCD41 readings **12 seconds** after acquisition, even if polling
   stalls. Allow one missed five-second cycle and two seconds for polling
   delays. Retain the 20-second measurement timeout,
@@ -425,29 +425,51 @@ Home Assistant during 5.5j.
 YAML checksum and produced fresh PM frames on `/dev/serial0`. Phase 6 should
 verify the following on tagged builds.
 
-- [ ] Run the fresh-card wizard with both optional sensors. Omit
-  `pms5003.serialport` to verify the default and repeat the install with
-  hardware ready to confirm there is no unnecessary reboot prompt.
-- [ ] Verify that a tagged upgrade preserves the YAML, retains the previous
-  release and allows rollback. The development upgrade did not test rollback.
-- [ ] Exercise the five-second onboard and one-second light/proximity expiry
-  limits with stalled reads on the Pi. Normal operation and the delayed PM
-  read did not force either deadline.
+- [x] Installed `v2.0.0-rc.1` on a fresh Raspberry Pi OS Lite 64-bit card
+  with both optional sensors. After the requested reboot, the LCD rotated,
+  proximity worked and all sensors reported locally with MQTT off. The
+  PMS5003 used the default `/dev/serial0`. Enabling MQTT restored all 13
+  original Home Assistant entities without duplicates.
+- [x] Reinstalling the same tag skipped the wizard, preserved the YAML checksum
+  and retained the previous installation. The service restarted without a
+  reboot prompt. All 13 entities reported again.
+- [x] On 23 December 2026, manual rollback between the two RC1 installations
+  restored the original directory for both `current` and the running process.
+  The YAML checksum was unchanged. After the 00:25:53 GMT restart, Home
+  Assistant received eight readings at 00:26:07, all three PM readings at
+  00:26:47 and SCD41 temperature and humidity at 00:29:08.
 
 ## Phase 6 and beyond
 
 - **6a** - Implemented tagged downloads in `install.sh` and documented manual
   rollback between compatible v2 releases. Before each release, match the
   embedded version in `install.sh` and the README download URL to the new tag.
-- **6b** - Test the published release candidate on the Pi using the checks
-  above. Confirm the installed version, cold boot and fresh readings.
-- **6c** - Verify the final tag and publish the stable release.
+- **6b** - The Pi and Home Assistant both reported `v2.0.0-rc.1` at `3e84401`.
+  After a full power cycle on 23 December 2026, systemd started Airsensor at
+  00:30:57 GMT with zero restarts. GPIO9 and GPIO24 were high. Home Assistant
+  recorded eight readings at 00:31:58, all three PM readings at 00:32:38 and
+  SCD41 temperature and humidity at 00:34:59. All 13 entities recovered.
+- [ ] **6c** - Upgrade from `v2.0.0-rc.1` to `v2.0.0`, verify that the YAML
+  is unchanged and roll back to RC1. Return to the final tag and confirm
+  fresh readings before publishing the stable release.
 - **6.5** - clean up documentation - "less is more"
-- [ ] **Post-release Pi check — SCD41 failure and recovery.** Simulate a
+
+### Post-release Pi checks
+
+- [ ] **Onboard sensors.** Stall an environmental read and verify that the
+  LCD and Home Assistant stop showing stale values after the five-second
+  expiry, allowing for the MQTT reporting interval.
+- [ ] **Light and proximity.** Stall polling while holding a screen. Verify
+  that after one second Airsensor withholds stale lux readings and releases
+  the screen hold.
+- [ ] **SCD41 failure and recovery.** Simulate a
   missed reading and a sustained outage. Check the 12-second freshness limit
   and 20-second timeout, LCD and Home Assistant behaviour, and continued
   operation of the other sensors. Confirm CO₂ returns automatically and
   temperature and humidity resume after thermal settling.
+
+### Future features
+
 - **7 — Display improvements**
   - Improve the appearance of the LCD screens.
   - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
