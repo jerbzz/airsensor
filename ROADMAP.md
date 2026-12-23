@@ -35,7 +35,7 @@ Keep the failing tests active during the fixes. Preserve zero readings, negative
 
 ## Phase 2.2f - software version reporting
 
-Home Assistant confirmed `v2-dev (ffc7843)` and all 13 entities after a fast-forward update of the [development checkout](README.md#optional-development-checkout-on-the-pi). The startup version appeared in the journal. MQTT publishes it on each connection as retained `<base_topic>/version` and Home Assistant `sw_version`.
+Home Assistant confirmed `v2-dev (ffc7843)` and all 13 entities after a fast-forward update of the [development checkout](docs/development.md#development-checkout-on-the-pi). The startup version appeared in the journal. MQTT publishes it on each connection as retained `<base_topic>/version` and Home Assistant `sw_version`.
 
 ## Phase 2.5 - PMS5003 reliability (brought forward)
 
@@ -466,9 +466,13 @@ is available at `5991136` on `main`.
   01:06:50, all three PM readings at 01:07:30 and SCD41 temperature and
   humidity at 01:09:51. All 13 original entity IDs were preserved.
 
-## Next up — Phase 6.5
+## Phase 6.5 — Simplify the documentation
 
-Simplify the documentation and keep the installation instructions concise.
+**Complete.** Shortened the [README](README.md) and moved detailed instructions
+into the [maintenance](docs/maintenance.md) and [development](docs/development.md)
+guides. The [example YAML](config/config.yaml.example) lists all settings.
+
+## Next steps
 
 ### Post-release Pi checks
 
