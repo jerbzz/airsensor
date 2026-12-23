@@ -6,7 +6,9 @@ A standalone Raspberry Pi Zero 2 W monitor with a Pimoroni Enviro+, optional SCD
 
 - [x] Implement MQTT shutdown by default with a YAML opt-out, restricted power-off permission and
   the LCD shutdown message with simulated tests.
-- [ ] Verify broker permissions, discovery, power-off and the LCD on the Pi.
+- [x] Verified all 16 entities in Home Assistant on `fd4da5b`. Power-off
+  required authentication with SSH connected and succeeded after logout.
+- [ ] Verify power-off with SSH connected, broker permissions and the LCD on the Pi.
   Check that rebooting and reconnecting do not repeat the command.
 
 ## Verified baseline

@@ -87,8 +87,10 @@ subscription and tells Home Assistant to remove the button when discovery
 is active. Other MQTT controls keep working. Turning discovery off alone
 does not disable shutdown commands.
 
-The installer grants the `airsensor` account permission for normal power-off
-through Polkit. The YAML option controls MQTT access to that permission.
+The installer grants the `airsensor` account permission to power off the Pi
+even when other users are logged in. Shutdown disconnects SSH sessions.
+The Polkit rule does not grant permission to override shutdown inhibitors.
+The YAML option controls MQTT access to that permission.
 
 Find the button under **Configuration** on the Airsensor device. If you
 add it to a dashboard, enable confirmation on the card. Pressing the button

@@ -141,6 +141,26 @@ class InstallerTests(unittest.TestCase):
             self.assertFalse(install.configure_spi())
         self.assertEqual(boot.read_bytes(), configured)
 
+    @unittest.skipUnless(shutil.which("node"), "Requires Node.js to evaluate the Polkit rule")
+    def test_power_off_permissions(self):
+        """Exercise the installed rule with a simulated Polkit API, without calling logind."""
+        script = """
+            const assert = require("node:assert/strict");
+            let rule;
+            global.polkit = {addRule: fn => rule = fn, Result: {YES: "yes"}};
+            require("./installer/50-airsensor.rules");
+            for (const user of ["airsensor", "other"]) {
+                for (const [action, allowed] of [
+                    ["power-off", true], ["power-off-multiple-sessions", true],
+                    ["power-off-ignore-inhibit", false], ["reboot", false], ["suspend", false]
+                ]) {
+                    const id = "org.freedesktop.login1." + action;
+                    assert.equal(rule({id}, {user}), user === "airsensor" && allowed ? "yes" : undefined);
+                }
+            }
+        """
+        subprocess.run(["node", "-e", script], check=True)
+
     def test_activation_defers_restart_if_needed(self):
         """Wait for the LCD boot overlay before starting the service."""
         release = self.directory / "candidate"
