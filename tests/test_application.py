@@ -106,7 +106,8 @@ class ApplicationTests(SensorTestCase):
             app.initialise()
 
         self.assertEqual(app.update_interval, 20)
-        display.assert_called_once_with(app.config["display"], scd41_enabled=app.config["scd41"]["enabled"])
+        display.assert_called_once_with(app.config["display"], scd41_enabled=app.config["scd41"]["enabled"],
+                                        pms5003_enabled=app.config["pms5003"]["enabled"])
         manager.assert_called_once_with(
             bme280=app.config["bme280"], scd41=app.config["scd41"], pms5003=app.config["pms5003"], fast_inputs=True,
         )

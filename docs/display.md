@@ -49,12 +49,24 @@ includes pressure and the old `baro` slot shows light. A custom list without
 `light` and `baro` explicitly. No settings file is rewritten.
 
 With MQTT discovery and multiple configured screens, the existing device
-gains two configuration entities. [Automatic rotation](https://www.home-assistant.io/integrations/switch.mqtt/)
+gains three configuration entities. [Automatic rotation](https://www.home-assistant.io/integrations/switch.mqtt/)
 accepts ON or OFF. [Screen interval](https://www.home-assistant.io/integrations/number.mqtt/)
 accepts whole seconds from 1 to 3600. A change starts a full interval.
 Existing YAML intervals remain unchanged, including fractional values.
 A service restart restores automatic rotation and the YAML interval.
 A broker outage preserves the current choices and local operation.
+
+[Display screen](https://www.home-assistant.io/integrations/select.mqtt/)
+shows the selected mode. Pick a named screen to turn automatic rotation
+off and hold that screen. HOLD stays on the LCD and hand gestures cannot
+advance it. If its readings disappear, the LCD shows the screen name and
+“No data” until they return. The options follow the configured order and
+omit disabled add-ons.
+
+Choose **Automatic** or turn the rotation switch on to release the hold and
+start a full interval. Choose **Paused** to release the hold while keeping
+timed rotation off and allowing gestures. Switching rotation off during
+automatic rotation also selects **Paused**.
 
 The following topics are relative to the existing base topic. With discovery
 off the same topics work manually. Only trusted publishers should have
@@ -64,6 +76,7 @@ permission to write command topics.
 | --- | --- |
 | `display/rotation/set` | `display/rotation` |
 | `display/interval/set` | `display/interval` |
+| `display/screen/set` | `display/screen` |
 
 The client ignores retained replays on subscription and malformed values.
 A broker may forward a newly published retained command live, so keep
@@ -101,9 +114,10 @@ already has a different working directory or the trial paths exist.
 
 Check LCD alignment and all original entities after settling. Set a five-second
 interval, pause for at least ten seconds, check live readings and advance by
-hand. Resume and time a full interval. Verify the two controls reflect state.
+hand. Select Climate, verify HOLD and check that withdrawal leaves it visible.
+Resume and time a full interval. Verify all three controls reflect state.
 Check the journal for subscription or discovery problems. Broker access rules
-may need to allow the two subscriptions.
+may need to allow all three subscriptions.
 
 ## Return to the release
 

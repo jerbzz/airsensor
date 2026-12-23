@@ -93,11 +93,12 @@ class Airsensor:
 
         try:
             display_settings = self.config["display"]
-            if display_settings["enabled"]:
-                self.display = DisplayManager(display_settings, scd41_enabled=self.config["scd41"]["enabled"])
-
             scd41 = self.config["scd41"]
             pms5003 = self.config["pms5003"]
+            if display_settings["enabled"]:
+                self.display = DisplayManager(display_settings, scd41_enabled=scd41["enabled"],
+                                              pms5003_enabled=pms5003["enabled"])
+
             self.sensors = SensorManager(
                 bme280=self.config["bme280"],
                 scd41=scd41,

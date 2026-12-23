@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
 
-from airsensor.rotation import RotationControl
+from airsensor.rotation import SCREEN_NAMES, RotationControl
 from airsensor.trends import DisplayTrends
 
 if TYPE_CHECKING:
@@ -79,7 +79,7 @@ class DisplayManager:
     PROXIMITY_NEAR = 1500
     PROXIMITY_FAR = 500
 
-    def __init__(self, config: dict[str, Any], *, scd41_enabled=False):
+    def __init__(self, config: dict[str, Any], *, scd41_enabled=False, pms5003_enabled=False):
         self.config = config
         self.disp = None
         self.img = None
@@ -95,7 +95,9 @@ class DisplayManager:
         self.screens = config["screens"].copy()
         if "temp" in self.screens and "light" not in self.screens:
             self.screens = ["light" if name == "baro" else name for name in self.screens]
-        self.rotation = RotationControl(config["cycle_time"])
+        selectable = [name for name in self.screens if (name != "co2" or scd41_enabled)
+                      and (name != "pm" or pms5003_enabled)]
+        self.rotation = RotationControl(config["cycle_time"], selectable)
         self._rotation = self.rotation.state
         self._initialise()
 
@@ -170,9 +172,12 @@ class DisplayManager:
                 self._next_refresh = now
             self._rotation = state
             self._next_screen = now + state.seconds
+            if state.held_screen is not None:
+                self.current_screen = self.screens.index(state.held_screen)
+                self.hand_near = False
 
         # No new sample leaves a hold intact. A failed sample releases it.
-        withdrawn = controls is not None and self.hand_withdrawn(controls.proximity)
+        withdrawn = state.held_screen is None and controls is not None and self.hand_withdrawn(controls.proximity)
         if withdrawn or (state.automatic and not self.hand_near and now >= self._next_screen):
             self.next_screen()
             self._next_screen = now + state.seconds
@@ -192,7 +197,7 @@ class DisplayManager:
             name = self.screens[self.current_screen]
             if self._is_screen_available(name, data):
                 return name
-            if self.hand_near:
+            if self.hand_near or self._rotation.held_screen is not None:
                 break
             self.next_screen()
         return None
@@ -206,6 +211,8 @@ class DisplayManager:
         screen_name = self._select_screen(data)
         self.clear()
         if screen_name is None:
+            if self._rotation.held_screen is not None:
+                self._title(SCREEN_NAMES[self._rotation.held_screen])
             self.draw.text((10, 30), "No data", font=self.fonts["small"], fill=LIGHT_GREY)
         elif screen_name == "co2":
             self._render_co2(data)
@@ -289,7 +296,7 @@ class DisplayManager:
         self.draw.rectangle((0, 0, WIDTH - 1, 17), PANEL)
         self.draw.text((5, 1), title, font=self.fonts["small"], fill=MINT)
         if self.hand_near or not self._rotation.automatic:
-            label = "HOLD" if self.hand_near else "PAUSE"
+            label = "HOLD" if self.hand_near or self._rotation.held_screen is not None else "PAUSE"
             self._right(label, 1, WHITE)
         count = len(self.screens)
         if 1 < count <= WIDTH // 3:

@@ -100,6 +100,36 @@ class DisplayTests(unittest.TestCase):
         self.display.update(data)
         return [call.args[1] for call in self.display.draw.text.call_args_list]
 
+    def test_selected_screen_survives_gestures_and_missing_data(self):
+        """A pin overrides a proximity hold and keeps its place through an outage."""
+        lcd = self.display
+        self.assertEqual(lcd.rotation.options, ["Automatic", "Paused", "Pressure"])
+        lcd.poll_refresh(0, SimpleNamespace(proximity=1800))
+        self.assertTrue(lcd.rotation.command("screen", b"Pressure"))
+        self.assertTrue(lcd.poll_refresh(0.2, SimpleNamespace(proximity=0)))
+        self.assertEqual(lcd.current_screen, 2)
+        lcd.update({"scd41": SimpleNamespace(co2=801)})
+        labels = [call.args[1] for call in lcd.draw.text.call_args_list]
+        self.assertEqual(labels, ["Pressure", "HOLD", "No data"])
+        lcd.poll_refresh(12, SimpleNamespace(proximity=1800))
+        self.assertTrue(lcd.poll_refresh(13, SimpleNamespace(proximity=0)))
+        lcd.update({"enviro": EnviroData(pressure=1000)})
+        lcd._render_baro.assert_called_once()
+        self.assertEqual(lcd.current_screen, 2)
+        lcd.rotation.command("rotation", b"ON")
+        lcd.poll_refresh(14, None)
+        lcd.poll_refresh(23, None)
+        self.assertEqual(lcd.current_screen, 2)
+        lcd.poll_refresh(24, None)
+        self.assertEqual(lcd.current_screen, 0)
+
+    def test_selector_uses_effective_screen_order(self):
+        """Offer enabled hardware and the light screen after legacy mapping."""
+        with patch.object(self.lcd.DisplayManager, "_initialise"):
+            lcd = self.lcd.DisplayManager(self.config, scd41_enabled=True, pms5003_enabled=True)
+        self.assertEqual(lcd.rotation.options, ["Automatic", "Paused", "CO₂", "Climate",
+                                                "Particulates", "Gas", "Light", "Summary"])
+
     def test_partial_pm_uses_three_columns(self):
         """A missing PM2.5 sample leaves both neighbours on screen."""
         del self.display._render_pm

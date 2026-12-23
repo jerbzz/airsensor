@@ -62,7 +62,7 @@ class MQTTManager:
         self.availability_topic = f"{self.base_topic}/availability"
         self.rotation = rotation
         self.display_topics = {f"{self.base_topic}/display/{key}/set": key
-                               for key in ("rotation", "interval")} if rotation else {}
+                               for key in ("rotation", "interval", "screen")} if rotation else {}
         self._publish_lock = Lock()
         self._connected_at = 0.0
         # None until the connection callback finishes, then True until the first report.
@@ -110,7 +110,8 @@ class MQTTManager:
 
     def _publish_display_state(self, key):
         state = self.rotation.state
-        value = state.seconds if key == "interval" else ("ON" if state.automatic else "OFF")
+        value = {"interval": state.seconds, "rotation": "ON" if state.automatic else "OFF",
+                 "screen": state.selection}[key]
         self.client.publish(f"{self.base_topic}/display/{key}", value, retain=True)
 
     def _on_display_command(self, _client, _userdata, message):
@@ -118,6 +119,8 @@ class MQTTManager:
         key = self.display_topics.get(message.topic)
         if key and not message.retain and self.rotation.command(key, message.payload):
             self._publish_display_state(key)
+            if key in ("screen", "rotation"):
+                self._publish_display_state("rotation" if key == "screen" else "screen")
 
     @staticmethod
     def _on_connect_fail(_client, _userdata):
@@ -175,6 +178,8 @@ class MQTTManager:
             }
             if key == "rotation":
                 component.update(platform="switch", name="Automatic rotation")
+            elif key == "screen":
+                component.update(platform="select", name="Display screen", options=self.rotation.options)
             else:
                 component.update(platform="number", name="Screen interval", min=1, max=3600,
                                  step=1, mode="box", unit_of_measurement="s")

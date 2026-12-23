@@ -500,8 +500,13 @@ guides. The [example YAML](config/config.yaml.example) lists all settings.
   Test valid and invalid commands, gestures, disconnects and reconnects locally.
   All 188 tests passed on Windows. Pylint scored 9.47/10 with Pi driver
   imports unresolved. The six previews used Arial Bold in place of DejaVu Sans Bold.
-- [ ] Run the [display trial](docs/display.md) on the Pi and verify the LCD,
-  live discovery, command feedback and local operation during broker outages.
+- [x] At 02:40:42 GMT on 23 December, Home Assistant reported all 13
+  original sensors and both rotation controls on the Pi trial at `ba33114`.
+  Automatic rotation was on and the interval was 10 seconds.
+- [x] Add the Display screen selector and hold behaviour locally. All 191
+  tests passed and Pylint scored 9.48/10 on Windows.
+- [ ] Verify the updated [display trial](docs/display.md) on the Pi, including
+  selector discovery, hold and release, command feedback and broker outages.
 
 ### Future features
 
