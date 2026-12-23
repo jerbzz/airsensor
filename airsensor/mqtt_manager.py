@@ -187,13 +187,6 @@ class MQTTManager:
             "components": components,
         }
         topic = f"{self.discovery_prefix}/device/{identifier}/config"
-        if self.rotation:
-            # Retire the earlier trial switch without removing the rest of the device.
-            # Home Assistant needs a platform-only component before we omit it.
-            components["display_rotation"] = {"platform": "switch"}
-            self.client.publish(topic, json.dumps(payload))
-            del components["display_rotation"]
-            self.client.publish(f"{self.base_topic}/display/rotation", "", retain=True)
         self.client.publish(topic, json.dumps(payload), retain=True)
         logger.debug("Sent device discovery to %s", topic)
 

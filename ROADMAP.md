@@ -508,8 +508,11 @@ guides. The [example YAML](config/config.yaml.example) lists all settings.
 - [x] Simplify rotation to Automatic or a selected screen. Verify the MQTT
   switch removal sequence and retained 15-component discovery payload locally
   with both optional sensors. All 192 tests passed and Pylint scored 9.48/10.
-- [ ] Verify the updated [display trial](docs/display.md) on the Pi, including
-  switch removal, selector discovery, hold and release, and broker outages.
+- [x] On 23 December at 02:54 GMT, Home Assistant confirmed the switch
+  was gone on `a02622b`. All 13 sensors, Display screen and Screen interval
+  were available after settling. Removed the trial migration and verified
+  one retained discovery message locally. All 192 tests passed. Pylint 9.48/10.
+- [ ] Verify hold, release and broker outages on the Pi [display trial](docs/display.md).
 
 ### Future features
 

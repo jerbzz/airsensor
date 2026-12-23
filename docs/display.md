@@ -65,12 +65,6 @@ two configuration entities.
 A service restart restores Automatic and the YAML interval. A broker outage
 preserves current choices and local operation.
 
-When upgrading an earlier trial, keep Home Assistant connected during startup.
-Airsensor sends a [device discovery update](https://www.home-assistant.io/integrations/mqtt/#device-discovery-payload)
-to remove the old Automatic rotation switch, then retains the configuration
-with just the selector and interval controls. Replace any automation that used
-the switch with a screen selection. The former Paused mode has no equivalent.
-
 The following topics are relative to the existing base topic. With discovery
 off the same topics work manually. Only trusted publishers should have
 permission to write command topics.
@@ -117,8 +111,7 @@ already has a different working directory or the trial paths exist.
 Check the LCD and original entities after settling. In Automatic mode set a
 five-second interval and check that hand withdrawal advances the screen.
 Select Climate, verify HOLD and check that withdrawal leaves it visible.
-Select Automatic and time a full interval. Confirm that the old switch is
-gone. If it remains, restart Airsensor with Home Assistant connected.
+Select Automatic and time a full interval.
 
 ## Return to the release
 

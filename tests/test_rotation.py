@@ -44,17 +44,15 @@ class RotationTests(unittest.TestCase):
             self.client.subscribe.assert_any_call(topic + "/set")
             self.assertEqual(messages[f"display/{key}"], value)
 
-    def test_remove_only_the_legacy_switch(self):
-        """Remove the switch explicitly before retaining the two-control payload."""
+    def test_single_retained_discovery_with_display_controls(self):
+        """Publish one device configuration and no obsolete switch state."""
         topic = "homeassistant/device/test/config"
-        updates = [call for call in self.client.publish.call_args_list if call.args[0] == topic]
-        migration, current = updates
-        before = json.loads(migration.args[1])
-        after = json.loads(current.args[1])
-        self.assertEqual(before["components"].pop("display_rotation"), {"platform": "switch"})
-        self.assertEqual(before, after)
-        self.assertTrue(current.kwargs["retain"])
-        self.client.publish.assert_any_call(f"{BASE_TOPIC}/display/rotation", "", retain=True)
+        calls = self.client.publish.call_args_list
+        updates = [call for call in calls if call.args[0] == topic]
+        self.assertEqual(len(updates), 1)
+        self.assertTrue(updates[0].kwargs["retain"])
+        self.assertNotIn("display_rotation", json.loads(updates[0].args[1])["components"])
+        self.assertNotIn(f"{BASE_TOPIC}/display/rotation", [call.args[0] for call in calls])
         self.assertEqual(self.client.subscribe.call_count, 2)
 
     def test_reconnect_republishes_runtime_state(self):
