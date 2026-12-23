@@ -43,11 +43,13 @@ class TrendTests(unittest.TestCase):
         for stamp in range(500):
             trend.record(stamp, 0, stamp)
         self.assertEqual(len(trend.samples), 61)
-        self.assertEqual(trend.points()[0], (5, 67))
-        self.assertEqual(trend.points()[-1], (155, 67))
+        bounds = {"left": 10, "right": 130, "centre": 40, "height": 8}
+        points = trend.points(**bounds)
+        self.assertEqual(points[0], (10, 40))
+        self.assertEqual(points[-1], (130, 40))
         for value in (None, float("nan"), float("inf")):
             trend.record(500, value, 500)
-            self.assertFalse(trend.points())
+            self.assertFalse(trend.points(**bounds))
             self.assertEqual(trend.arrow(), "")
             trend.record(501, 100, 501)
 

@@ -596,6 +596,24 @@ the shutdown message and a final black frame. Physical LCD checks remain open.
 tests with a simulated MQTT client. Pylint scored 9.50/10. Broker acceptance
 and delivery remain unverified on the Pi.
 
+#### 7.5D — Display simplification
+
+- [x] Validate against `SCREEN_NAMES` independently of defaults. Removed the
+  legacy conversion. The default rotation lists `light` directly and `baro`
+  always selects Pressure. Verified custom order, repeated screens, invalid
+  YAML entries and the Pressure selector alongside Climate.
+- [x] Give Light its own renderer, name optional widths and define graph
+  bounds in the display module. Kept explicit calls because only PM needs
+  the timestamp. Verified sparkline endpoints and the arrow-free summary.
+- [x] Share `next_deadline()` across sampling, reporting and LCD refresh.
+  Trends and PM age use one frame timestamp. Verified jitter, missed frames,
+  age boundaries, withdrawal and a full interval after returning to Automatic.
+
+**Verified locally.** All 224 tests passed on Windows. Pylint scored 9.51/10.
+All 14 Pillow previews matched pixel for pixel across seven screens with
+full readings and partial readings under HOLD. Used Arial Bold in place of
+DejaVu Sans Bold. Physical LCD verification remains open.
+
 ### Future features
 
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.

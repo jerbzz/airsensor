@@ -16,15 +16,10 @@ from airsensor.mqtt_manager import MQTTManager, MQTTSetupError
 from airsensor.reporting import SensorReport
 from airsensor.sensors import BOARD_VALID_SECONDS, INPUT_VALID_SECONDS, Readings, SensorManager, current_readings
 from airsensor.settings import DEFAULT_CONFIG_PATH, ConfigError, load_config
+from airsensor.timing import next_deadline
 from airsensor.version import software_version
 
 logger = logging.getLogger(__name__)
-
-
-def next_deadline(previous: float, interval: float, now: float) -> float:
-    """Keep a steady cadence without replaying missed cycles after a delay."""
-    due = previous + interval
-    return due if due > now else now + interval
 
 
 class SamplingSchedule:

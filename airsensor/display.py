@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
 
 from airsensor.rotation import SCREEN_NAMES, RotationControl
+from airsensor.timing import next_deadline
 from airsensor.trends import DisplayTrends
 
 if TYPE_CHECKING:
@@ -92,10 +93,7 @@ class DisplayManager:
         self.hand_near = False
         self.climate_source = "scd41" if scd41_enabled else "enviro"
         self.trends = DisplayTrends(self.climate_source)
-        # Existing lists with both screens now show pressure under Climate.
         self.screens = config["screens"].copy()
-        if "temp" in self.screens and "light" not in self.screens:
-            self.screens = ["light" if name == "baro" else name for name in self.screens]
         selectable = [name for name in self.screens if (name != "co2" or scd41_enabled)
                       and (name != "pm" or pms5003_enabled)]
         self.rotation = RotationControl(config["cycle_time"], selectable)
@@ -206,10 +204,7 @@ class DisplayManager:
 
         if now < self._next_refresh:
             return False
-        # Keep the cadence after small delays, skipping missed frames.
-        self._next_refresh += self.REFRESH_INTERVAL
-        if self._next_refresh <= now:
-            self._next_refresh = now + self.REFRESH_INTERVAL
+        self._next_refresh = next_deadline(self._next_refresh, self.REFRESH_INTERVAL, now)
         return True
 
     def _select_screen(self, data: "Readings"):
@@ -228,7 +223,8 @@ class DisplayManager:
         if not self.disp or not self.screens:
             return
 
-        self.trends.update(data, time.monotonic())
+        now = time.monotonic()
+        self.trends.update(data, now)
         screen_name = self._select_screen(data)
         self.clear()
         if screen_name is None:
@@ -240,15 +236,13 @@ class DisplayManager:
         elif screen_name == "temp":
             self._render_temp(data)
         elif screen_name == "pm":
-            self._render_pm(data)
+            self._render_pm(data, now)
         elif screen_name == "gas":
             self._render_gas(data)
         elif screen_name == "baro":
             self._render_baro(data)
         elif screen_name == "light":
-            self._title("Light  /  lux")
-            self._centre(_text(data["enviro"].lux, decimals=1), 72, 39, WHITE, "huge", 130)
-            self._trend("lux", 147, 39, sparkline=True)
+            self._render_light(data)
         elif screen_name == "summary":
             self._render_summary(data)
 
@@ -333,7 +327,7 @@ class DisplayManager:
                 colour = MINT if i == self.current_screen else PANEL
                 self.draw.line((i * WIDTH // count, 79, (i + 1) * WIDTH // count - 2, 79), colour, width=2)
 
-    def _centre(self, text, x, y, colour, size, width=150):
+    def _centre(self, text, x, y, colour, size, *, width=150):
         """Fit long readings within their column."""
         sizes = ("huge", "large", "medium", "small", "tiny")
         for name in sizes[sizes.index(size):]:
@@ -348,7 +342,7 @@ class DisplayManager:
         if arrow:
             self._centre(arrow, x, y, GREY, "medium")
         if sparkline:
-            points = channel.points()
+            points = channel.points(left=5, right=WIDTH - 5, centre=67, height=12)
             if points:
                 self.draw.line(points, GREY)
 
@@ -378,21 +372,21 @@ class DisplayManager:
             ("pressure", "Pressure", _text(pressure, " hPa", 1)),
         ))
 
-    def _render_pm(self, data: "Readings"):
+    def _render_pm(self, data: "Readings", now: float):
         pm = data["pms5003"]
         self._title("PM  /  μg/m³")
         if _valid(pm.acquired_at):
-            age = max(0, int(time.monotonic() - pm.acquired_at))
+            age = max(0, int(now - pm.acquired_at))
             age_text = f"{age}s" if age < 180 else f"{age // 60}:{age % 60:02d}"
-            self._centre("Live" if age < 3 else age_text, 99, 9, GREY, "tiny", 36)
+            self._centre("Live" if age < 3 else age_text, 99, 9, GREY, "tiny", width=36)
 
         for x in (53, 106):
             self.draw.line((x, 23, x, 72), PANEL)
         columns = ((27, "PM1", "pm1", pm.pm1), (80, "PM2.5", "pm25", pm.pm25), (133, "PM10", "pm10", pm.pm10))
         size = "medium" if any(len(_text(value)) > 3 for _, _, _, value in columns) else "large"
         for x, label, key, value in columns:
-            self._centre(label, x, 28, GREY, "small", 48)
-            self._centre(_text(value), x, 48, _pm_colour(key, value), size, 48)
+            self._centre(label, x, 28, GREY, "small", width=48)
+            self._centre(_text(value), x, 48, _pm_colour(key, value), size, width=48)
             self._trend(key, x, 68)
 
     def _render_gas(self, data: "Readings"):
@@ -405,10 +399,15 @@ class DisplayManager:
         ))
 
     def _render_baro(self, data: "Readings"):
-        """Keep pressure accessible in custom rotations without Climate."""
+        """Show pressure on its own screen."""
         self._title("Pressure  /  hPa")
-        self._centre(_text(data["enviro"].pressure, decimals=1), 72, 47, WHITE, "huge", 130)
+        self._centre(_text(data["enviro"].pressure, decimals=1), 72, 47, WHITE, "huge", width=130)
         self._trend("pressure", 147, 47)
+
+    def _render_light(self, data: "Readings"):
+        self._title("Light  /  lux")
+        self._centre(_text(data["enviro"].lux, decimals=1), 72, 39, WHITE, "huge", width=130)
+        self._trend("lux", 147, 39, sparkline=True)
 
     def _render_summary(self, data: "Readings"):
         """Keep six readings in fixed positions even when a sensor is offline."""
@@ -425,7 +424,7 @@ class DisplayManager:
         )
         for index, (text, colour) in enumerate(cells):
             row, column = divmod(index, 2)
-            self._centre(text, 40 + 80 * column, 28 + 20 * row, colour, "small", 76)
+            self._centre(text, 40 + 80 * column, 28 + 20 * row, colour, "small", width=76)
 
     def close(self):
         """Clean shutdown"""

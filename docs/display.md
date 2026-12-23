@@ -47,10 +47,25 @@ Restarting the application clears all history.
 
 ## Screen settings
 
-For existing lists containing both `temp` and `baro`, Climate (`temp`) now
-includes pressure and the old `baro` slot shows light. A custom list without
-`temp` keeps `baro` as pressure alone. To specify both separately, include
-`light` and `baro` explicitly. No settings file is rewritten.
+Set `display.screens` in YAML to choose the rotation order. Omitting it uses
+the first six entries below. Add `baro` anywhere for a separate pressure
+reading, including alongside Climate. Use `screens: []` to leave the LCD
+dark during normal operation.
+
+| YAML key | Screen | Readings |
+| --- | --- | --- |
+| `co2` | CO₂ | SCD41 CO₂ in ppm, status and graph |
+| `temp` | Climate | Temperature, relative humidity and pressure |
+| `pm` | Particulates | PMS5003 PM1, PM2.5, PM10 and sample age |
+| `gas` | Gas | Oxidising, reducing and ammonia channel resistances in kΩ |
+| `light` | Light | Illuminance in lux and graph |
+| `summary` | Summary | Temperature, humidity, pressure, light, CO₂ and PM2.5 |
+| `baro` | Pressure (optional) | Atmospheric pressure in hPa |
+
+**Upgrading an existing configuration.** Earlier versions could show Light
+in the `baro` slot when `temp` was present and `light` was absent. That slot
+now shows Pressure. Replace `baro` with `light` to keep Light in that position.
+Airsensor leaves your YAML file unchanged.
 
 With MQTT discovery and multiple configured screens, the device exposes
 two configuration entities.

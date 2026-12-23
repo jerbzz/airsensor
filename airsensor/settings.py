@@ -8,6 +8,7 @@ from re import fullmatch
 
 import yaml
 
+from airsensor.rotation import SCREEN_NAMES
 
 DEFAULT_CONFIG_PATH = "config/config.yaml"
 DEFAULTS = {
@@ -20,7 +21,7 @@ DEFAULTS = {
     },
     "display": {
         "enabled": True, "brightness": 1.0, "rotation": 270, "cycle_time": 10,
-        "screens": ["co2", "temp", "pm", "gas", "baro", "summary"],
+        "screens": ["co2", "temp", "pm", "gas", "light", "summary"],
     },
     "mqtt": {
         "enabled": False, "broker": "homeassistant.local", "port": 1883,
@@ -90,8 +91,7 @@ def _validate_values(config):
     _require(_integer(rotation) and rotation in (0, 90, 180, 270),
              "display.rotation", "0, 90, 180 or 270")
     screens = display["screens"]
-    known_screens = DEFAULTS["display"]["screens"] + ["light"]
-    _require(isinstance(screens, list) and all(name in known_screens for name in screens),
+    _require(isinstance(screens, list) and all(isinstance(name, str) and name in SCREEN_NAMES for name in screens),
              "display.screens", "a list of known screen names")
 
     for section in ("bme280", "scd41"):

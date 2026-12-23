@@ -43,7 +43,7 @@ class Trend:
             return "↑" if change > 0 else "↓"
         return "↗" if change > 0 else "↘"
 
-    def points(self):
+    def points(self, *, left, right, centre, height):
         """Right-align the sparkline and avoid magnifying tiny fluctuations."""
         if len(self.samples) < 2:
             return []
@@ -52,8 +52,12 @@ class Trend:
         span = max(high - low, 2 * self.minimum)
         middle = (high + low) / 2
         end = self.samples[-1][0]
-        return [(155 - round(150 * (end - stamp) / self.seconds), 67 - round(12 * (value - middle) / span))
-                for stamp, value in self.samples]
+        width = right - left
+        return [
+            (right - round(width * (end - stamp) / self.seconds),
+             centre - round(height * (value - middle) / span))
+            for stamp, value in self.samples
+        ]
 
 
 class DisplayTrends:

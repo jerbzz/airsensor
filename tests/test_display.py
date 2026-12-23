@@ -134,15 +134,21 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(env.reducing, 180923)
         self.check_colours("light", {"enviro": env}, {"45.0": self.lcd.WHITE})
 
-    def test_default_order_and_custom_pressure(self):
-        """Legacy screen lists remain usable without editing the YAML."""
-        with patch.object(self.lcd.DisplayManager, "_initialise"):
-            lcd = self.lcd.DisplayManager(self.config)
-        self.assertEqual(lcd.screens, ["co2", "temp", "pm", "gas", "light", "summary"])
-        self.assertIn("baro", self.config["screens"])
+    def test_standalone_pressure(self):
+        """The pressure screen shows hPa even when light is available."""
         del self.display._render_baro
         self.assertEqual(self.labels("baro", {"enviro": EnviroData(pressure=1001, lux=42)}),
                          ["Pressure  /  hPa", "1001.0"])
+
+    def test_custom_rotation_preserves_order_and_source_settings(self):
+        """Keep explicit screen names and repetitions in their original slots."""
+        for names in (["baro", "temp", "temp"], ["baro", "temp", "light"], ["gas", "baro"]):
+            with self.subTest(names=names), patch.object(self.lcd.DisplayManager, "_initialise"):
+                config = self.config | {"screens": names.copy()}
+                lcd = self.lcd.DisplayManager(config)
+                self.assertEqual(lcd.screens, names)
+                self.assertEqual(config["screens"], names)
+                self.assertIsNot(lcd.screens, config["screens"])
 
     def labels(self, screen, data):
         """Render one screen and return the text in drawing order."""
@@ -194,8 +200,17 @@ class DisplayTests(unittest.TestCase):
         lcd.poll_refresh(24, None)
         self.assertEqual(lcd.current_screen, 0)
 
-    def test_selector_uses_effective_screen_order(self):
-        """Offer enabled hardware and the light screen after legacy mapping."""
+    def test_pressure_selectable_alongside_climate(self):
+        """Climate must not replace the Pressure option with Light."""
+        with patch.object(self.lcd.DisplayManager, "_initialise"):
+            lcd = self.lcd.DisplayManager(self.config | {"screens": ["temp", "baro"]})
+        self.assertEqual(lcd.rotation.options, ["Automatic", "Climate", "Pressure"])
+        self.assertTrue(lcd.rotation.command("screen", b"Pressure"))
+        lcd.poll_refresh(0, None)
+        self.assertEqual(lcd.screens[lcd.current_screen], "baro")
+
+    def test_selector_uses_default_screen_order(self):
+        """Offer Light in the default rotation with both optional sensors enabled."""
         with patch.object(self.lcd.DisplayManager, "_initialise"):
             lcd = self.lcd.DisplayManager(self.config, scd41_enabled=True, pms5003_enabled=True)
         self.assertEqual(lcd.rotation.options, ["Automatic", "CO₂", "Climate",
@@ -239,6 +254,14 @@ class DisplayTests(unittest.TestCase):
                     self.assertEqual(status.kwargs["fill"], self.lcd.RED)
             self.assertNotIn("↑", self.labels("summary", data))
 
+    def test_light_sparkline_spans_the_lcd_margins(self):
+        """The full history runs from the lower left to the upper right."""
+        with patch("time.monotonic", return_value=60):
+            self.display.trends.channels["lux"].record(0, 0, 0)
+            labels = self.labels("light", {"enviro": EnviroData(lux=50, acquired_at=60)})
+        self.assertEqual(labels, ["Light  /  lux", "50.0"])
+        self.display.draw.line.assert_called_once_with([(5, 73), (155, 61)], self.lcd.GREY)
+
     def test_missing_font_uses_fallback_for_all_sizes(self):
         """Pillow can raise OSError when it cannot open a font."""
         with (patch.object(self.lcd.ImageFont, "truetype", side_effect=OSError("cannot open resource")),
@@ -254,12 +277,28 @@ class DisplayTests(unittest.TestCase):
         del self.display._render_pm  # Use the real renderer for this test.
         self.display.fonts["large"] = Mock()
         sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, acquired_at=1000)
-        for age, expected in ((0, "Live"), (2.9, "Live"), (3, "3s"), (10, "10s"), (181, "3:01")):
+        for age, expected in ((0, "Live"), (2.9, "Live"), (3, "3s"), (10, "10s"),
+                              (179.9, "179s"), (180, "3:00"), (181, "3:01")):
             with self.subTest(age=age), patch("time.monotonic", return_value=1000 + age):
                 self.display.draw.text.reset_mock()
                 self.display.update({"pms5003": sample})
                 labels = [call.args[1] for call in self.display.draw.text.call_args_list]
                 self.assertIn(expected, labels)
+
+    def test_particle_age_uses_the_trend_timestamp(self):
+        """Crossing the three-second boundary during drawing must not change the frame."""
+        del self.display._render_pm
+        data = {"pms5003": PMS5003Data(pm25=7, acquired_at=1000)}
+        with patch("time.monotonic", side_effect=[1002.99, 1003]) as clock:
+            self.assertIn("Live", self.labels("pm", data))
+            clock.assert_called_once_with()
+
+    def test_refresh_recovers_from_small_delays_without_catch_up(self):
+        """Keep the cadence after jitter and skip a whole missed interval."""
+        self.display.start_refresh(0)
+        for now, due in ((0, True), (1.2, True), (2, True), (4, True), (4.1, False), (5, True)):
+            with self.subTest(now=now):
+                self.assertEqual(self.display.poll_refresh(now, None), due)
 
     def test_refresh_skips_missed_frames_and_starts_rotation_with_data(self):
         """A slow first sample still gets a full turn on screen."""

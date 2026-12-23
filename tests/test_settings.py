@@ -4,10 +4,11 @@ import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 import yaml
 
-from airsensor.settings import ConfigError, load_config
+from airsensor.settings import DEFAULTS, ConfigError, load_config
 
 
 class SettingsTests(TestCase):
@@ -28,6 +29,7 @@ class SettingsTests(TestCase):
         config = self.load("# Use v2 defaults\n")
 
         self.assertEqual(config, load_config(template))
+        self.assertEqual(config["display"]["screens"], ["co2", "temp", "pm", "gas", "light", "summary"])
         self.assertEqual(config["mqtt"]["base_topic"], "")
         self.assertEqual(config["pms5003"]["serialport"], "/dev/serial0")
         for section in ("mqtt", "scd41", "pms5003"):
@@ -39,6 +41,18 @@ class SettingsTests(TestCase):
         self.assertFalse(self.load("mqtt: {enabled: true, allow_shutdown: false}")["mqtt"]["allow_shutdown"])
         with self.assertRaisesRegex(ConfigError, "mqtt.allow_shutdown"):
             self.load("mqtt: {allow_shutdown: 'false'}")
+
+    def test_custom_screens_are_independent_of_default_rotation(self):
+        """A supported screen remains valid even when omitted from the defaults."""
+        with patch.dict(DEFAULTS["display"], screens=["summary"]):
+            config = self.load("display: {screens: [baro, temp, light]}")
+        self.assertEqual(config["display"]["screens"], ["baro", "temp", "light"])
+
+    def test_invalid_screen_entries_report_the_field(self):
+        """Unhashable YAML entries should also produce a normal settings error."""
+        for entry in ("unknown", "null", "[temp]", "{key: light}"):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ConfigError, r"display\.screens"):
+                self.load(f"display: {{screens: [{entry}]}}")
 
     def test_light_can_be_selected_independently(self):
         """Custom lists may request light without the pressure screen."""

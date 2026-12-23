@@ -55,6 +55,10 @@ For local use, the installer handles setup. To customise Airsensor, run
 the [full example](config/config.yaml.example). Replace `{}` if present
 and edit existing sections in place.
 
+Set [`display.screens`](docs/display.md#screen-settings) to choose the LCD
+rotation order. The default includes Light (`light`). Add `baro` for a
+standalone Pressure screen, even when Climate (`temp`) is also selected.
+
 Apply changes with `sudo systemctl restart airsensor`.
 
 ## Home Assistant

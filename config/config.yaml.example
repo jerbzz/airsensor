@@ -25,12 +25,13 @@ display:
   brightness: 1.0  # 0.0 to 1.0
   rotation: 270  # 0, 90, 180 or 270 degrees
   cycle_time: 10  # seconds per screen
+  # Add baro anywhere for a standalone Pressure screen. Climate also shows pressure.
   screens:  # in rotation order, skipping screens whose readings are unavailable
     - co2
     - temp
     - pm
     - gas
-    - baro
+    - light
     - summary
 
 mqtt:
