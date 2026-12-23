@@ -90,7 +90,8 @@ def _validate_values(config):
     _require(_integer(rotation) and rotation in (0, 90, 180, 270),
              "display.rotation", "0, 90, 180 or 270")
     screens = display["screens"]
-    _require(isinstance(screens, list) and all(name in DEFAULTS["display"]["screens"] for name in screens),
+    known_screens = DEFAULTS["display"]["screens"] + ["light"]
+    _require(isinstance(screens, list) and all(name in known_screens for name in screens),
              "display.screens", "a list of known screen names")
 
     for section in ("bme280", "scd41"):

@@ -44,6 +44,7 @@ class EnviroData:
     lux: float | None = None
     proximity: int | None = None
     acquired_at: float | None = None
+    lux_acquired_at: float | None = None
 
 
 @dataclass
@@ -71,7 +72,7 @@ def current_readings(latest: Readings, inputs: EnviroData | None, now: float) ->
         board = EnviroData()
 
     if inputs is not None and inputs.acquired_at is not None and now - inputs.acquired_at < INPUT_VALID_SECONDS:
-        board = replace(board, lux=inputs.lux, proximity=inputs.proximity)
+        board = replace(board, lux=inputs.lux, proximity=inputs.proximity, lux_acquired_at=inputs.acquired_at)
 
     scd = latest.get("scd41")
     return {"enviro": board, "scd41": scd if scd and scd.is_current(now) else None}

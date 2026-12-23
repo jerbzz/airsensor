@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
 
+from airsensor.rotation import RotationControl
+
 if TYPE_CHECKING:
     from airsensor.sensors import Readings
 
@@ -40,7 +42,8 @@ class MQTTSetupError(ValueError):
 class MQTTManager:
     """Manages MQTT publishing to Home Assistant"""
 
-    def __init__(self, settings: dict[str, Any], sensor_report, version: str = "unknown"):
+    def __init__(self, settings: dict[str, Any], sensor_report, version: str = "unknown",
+                 *, rotation: RotationControl | None = None):
         self.version = version
         self.sensor_report = sensor_report
         self.discovery_prefix = settings["discovery_prefix"]
@@ -57,6 +60,9 @@ class MQTTManager:
         if discovery and not self.device_identifier:
             logger.warning("MQTT discovery disabled: Pi serial unavailable. Set mqtt.device.identifier.")
         self.availability_topic = f"{self.base_topic}/availability"
+        self.rotation = rotation
+        self.display_topics = {f"{self.base_topic}/display/{key}/set": key
+                               for key in ("interval", "screen")} if rotation else {}
         self._publish_lock = Lock()
         self._connected_at = 0.0
         # None until the connection callback finishes, then True until the first report.
@@ -67,6 +73,8 @@ class MQTTManager:
         self.client.on_connect = self._on_connect
         self.client.on_connect_fail = self._on_connect_fail
         self.client.on_disconnect = self._on_disconnect
+        if rotation:
+            self.client.on_message = self._on_display_command
         self.client.will_set(self.availability_topic, "offline", qos=1, retain=True)
         if settings["username"]:
             self.client.username_pw_set(settings["username"], settings["password"])
@@ -95,7 +103,21 @@ class MQTTManager:
             client.publish(f"{self.base_topic}/version", self.version, qos=1, retain=True)
             if self.device_identifier:
                 self._send_discovery()
+            for topic, key in self.display_topics.items():
+                client.subscribe(topic)
+                self._publish_display_state(key)
             self._first_report_pending = True
+
+    def _publish_display_state(self, key):
+        state = self.rotation.state
+        value = state.seconds if key == "interval" else state.selection
+        self.client.publish(f"{self.base_topic}/display/{key}", value, retain=True)
+
+    def _on_display_command(self, _client, _userdata, message):
+        """Ignore broker replays and invalid commands. LCD drawing stays on the main thread."""
+        key = self.display_topics.get(message.topic)
+        if key and not message.retain and self.rotation.command(key, message.payload):
+            self._publish_display_state(key)
 
     @staticmethod
     def _on_connect_fail(_client, _userdata):
@@ -143,6 +165,20 @@ class MQTTManager:
                 component["availability"] = [online, {"topic": f"{self.base_topic}/{sensor.availability}"}]
                 component["availability_mode"] = "all"
             components[sensor.key] = component
+
+        for topic, key in self.display_topics.items():
+            component = {
+                "unique_id": f"{identifier}-display-{key}",
+                "command_topic": topic,
+                "state_topic": f"{self.base_topic}/display/{key}",
+                "entity_category": "config",
+            }
+            if key == "screen":
+                component.update(platform="select", name="Display screen", options=self.rotation.options)
+            else:
+                component.update(platform="number", name="Screen interval", min=1, max=3600,
+                                 step=1, mode="box", unit_of_measurement="s")
+            components[f"display_{key}"] = component
 
         payload = {
             "device": device,

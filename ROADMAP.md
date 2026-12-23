@@ -488,9 +488,32 @@ guides. The [example YAML](config/config.yaml.example) lists all settings.
   operation of the other sensors. Confirm CO₂ returns automatically and
   temperature and humidity resume after thermal settling.
 
+### Phase 7 — Display improvements
+
+- [x] Redesign all six screens and preview them locally with Pillow. Verify
+  the primary climate source, separate light screen, three PM columns,
+  gas readings in kΩ and six-value summary with partial readings.
+- [x] Implement the [LCD colour and trend design](docs/display.md). Verify
+  bounded histories, independent particle colours, matching CO₂ caption,
+  gas units in the header and the arrow-free summary locally.
+- [x] Add Home Assistant controls for automatic rotation and screen interval.
+  Test valid and invalid commands, gestures, disconnects and reconnects locally.
+  All 188 tests passed on Windows. Pylint scored 9.47/10 with Pi driver
+  imports unresolved. The six previews used Arial Bold in place of DejaVu Sans Bold.
+- [x] At 02:40:42 GMT on 23 December, Home Assistant reported all 13
+  original sensors and both rotation controls on the Pi trial at `ba33114`.
+  Automatic rotation was on and the interval was 10 seconds.
+- [x] Add the Display screen selector and hold behaviour locally. All 191
+  tests passed and Pylint scored 9.48/10 on Windows.
+- [x] Simplify rotation to Automatic or a selected screen. Verify the MQTT
+  switch removal sequence and retained 15-component discovery payload locally
+  with both optional sensors. All 192 tests passed and Pylint scored 9.48/10.
+- [x] On 23 December at 02:54 GMT, Home Assistant confirmed the switch
+  was gone on `a02622b`. All 13 sensors, Display screen and Screen interval
+  were available after settling. Removed the trial migration and verified
+  one retained discovery message locally. All 192 tests passed. Pylint 9.48/10.
+- [ ] Verify hold, release and broker outages on the Pi [display trial](docs/display.md).
+
 ### Future features
 
-- **7 — Display improvements**
-  - Improve the appearance of the LCD screens.
-  - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.
