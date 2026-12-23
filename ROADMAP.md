@@ -579,6 +579,23 @@ unresolved on Windows.
 Pillow with its fallback font and a simulated LCD driver showed a black frame,
 the shutdown message and a final black frame. Physical LCD checks remain open.
 
+#### 7.5C — MQTT reliability
+
+- [x] Handle expected MQTT client setup failures through `MQTTSetupError`.
+  Simulated failures left local sensing and LCD refresh running without
+  logging private error details. Unexpected programming errors still propagate.
+- [x] Check queueing results for availability, version, discovery, display
+  feedback and subscriptions. Use named session states to retry incomplete
+  setup at the next report or reconnect before announcing online status.
+  Verified local screen selection survives failed feedback and reconnect.
+- [ ] Repeat the Phase 7 broker interruption check on the Pi. Confirm the
+  held screen and interval survive, readings precede online status and
+  PM entities wait for a fresh frame.
+
+**Verified locally.** All 217 tests passed on Windows, including seven new
+tests with a simulated MQTT client. Pylint scored 9.50/10. Broker acceptance
+and delivery remain unverified on the Pi.
+
 ### Future features
 
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.

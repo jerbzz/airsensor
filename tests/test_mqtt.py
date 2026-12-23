@@ -10,7 +10,7 @@ from paho.mqtt.client import MQTT_ERR_NO_CONN
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
-from airsensor.mqtt_manager import MQTTManager
+from airsensor.mqtt_manager import MQTTManager, MQTTSetupError
 from airsensor.reporting import Measurement
 from airsensor.settings import DEFAULTS
 from tests.mqtt_support import BASE_TOPIC, connect_client, make_mqtt, mock_client, published_messages, start_reporting
@@ -203,6 +203,41 @@ class MQTTTests(unittest.TestCase):
         self.client.reconnect_delay_set.assert_called_once_with(min_delay=1, max_delay=120)
         self.client.username_pw_set.assert_called_once_with("pi", "test")
         self.client.will_set.assert_called_once_with(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
+
+    def test_network_loop_start_result_and_unexpected_error(self):
+        """Handle Paho failure codes while leaving programming errors visible."""
+        self.client.loop_start.return_value = MQTT_ERR_NO_CONN
+        with self.assertRaisesRegex(MQTTSetupError, "network loop"):
+            make_mqtt()
+        self.client.connect_async.side_effect = TypeError("unexpected")
+        with self.assertRaisesRegex(TypeError, "unexpected"):
+            make_mqtt()
+
+    def test_failed_connection_publications_retry_before_online(self):
+        """A partial connection must not leave the device online with stale data."""
+        topics = (f"{BASE_TOPIC}/availability", f"{BASE_TOPIC}/pms5003/availability",
+                  f"{BASE_TOPIC}/version", "homeassistant/device/airsensor_01/config")
+        for topic in topics:
+            with self.subTest(topic=topic):
+                manager = make_mqtt()
+
+                def publish(name, _payload, failed_topic=topic, **_options):
+                    if name == failed_topic:
+                        return SimpleNamespace(rc=MQTT_ERR_NO_CONN)
+                    return self.client.publish.return_value
+
+                self.client.publish.side_effect = publish
+                with self.assertLogs("airsensor.mqtt_manager", "ERROR") as logs:
+                    self.connect()
+                    failed = self.publish(manager, enviro=sensors.EnviroData(lux=7))
+                self.client.publish.side_effect = None
+                self.assertIn(topic, logs.output[0])
+                self.assertNotEqual(failed.get("availability"), "online")
+                self.assertNotIn("lux", failed)
+                recovered = self.publish(manager, enviro=sensors.EnviroData(lux=8))
+                self.assertEqual(recovered["lux"], 8)
+                self.assertEqual(recovered["availability"], "online")
+                self.assertTrue(any(c.args[0] == topic for c in self.client.publish.call_args_list))
 
     def test_reconnect_repeats_discovery(self):
         """A restarted broker needs a complete set of discovery messages."""
@@ -527,6 +562,17 @@ class MQTTTests(unittest.TestCase):
         self.client.publish.return_value.wait_for_publish.assert_called_once_with(timeout=2)
         self.client.disconnect.assert_called_once()
         self.client.loop_stop.assert_called_once()
+
+    def test_failed_group_shutdown_still_queues_device_offline(self):
+        """One failed group must not suppress the retained device status."""
+        manager = make_mqtt()
+        success = self.client.publish.return_value
+        self.client.publish.side_effect = [SimpleNamespace(rc=MQTT_ERR_NO_CONN)] + [success] * 4
+        with self.assertLogs("airsensor.mqtt_manager", "WARNING") as logs:
+            manager.close()
+        self.assertIn("scd41/availability", logs.output[0])
+        self.client.publish.assert_called_with(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
+        success.wait_for_publish.assert_called_once_with(timeout=2)
 
     def test_shutdown_handles_lost_connection(self):
         """Always release the network loop if the broker drops during shutdown."""

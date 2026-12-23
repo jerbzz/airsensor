@@ -3,6 +3,9 @@
 import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
+
+from paho.mqtt.client import MQTT_ERR_NO_CONN
 
 from airsensor.mqtt_manager import MQTTManager
 from airsensor.reporting import SensorReport
@@ -54,6 +57,29 @@ class RotationTests(unittest.TestCase):
         self.assertNotIn("display_rotation", json.loads(updates[0].args[1])["components"])
         self.assertNotIn(f"{BASE_TOPIC}/display/rotation", [call.args[0] for call in calls])
         self.assertEqual(self.client.subscribe.call_count, 2)
+
+    def test_subscription_failure_recovers_on_reconnect(self):
+        """Handle both refused queueing and a socket exception inside the callback."""
+        for outcome in ((MQTT_ERR_NO_CONN, 1), OSError("socket closed")):
+            with self.subTest(outcome=outcome):
+                with (patch.object(self.client, "subscribe", side_effect=[outcome]),
+                      self.assertLogs("airsensor.mqtt_manager", "ERROR") as logs):
+                    connect_client(self.client)
+                self.assertIn("display/interval/set", logs.output[0])
+                self.client.subscribe.reset_mock()
+                connect_client(self.client)
+                self.client.subscribe.assert_any_call(f"{BASE_TOPIC}/display/screen/set")
+
+    def test_failed_feedback_keeps_selection_for_reconnect(self):
+        """A failed state publication must not undo a valid local selection."""
+        with (patch.object(self.client.publish.return_value, "rc", MQTT_ERR_NO_CONN),
+              self.assertLogs("airsensor.mqtt_manager", "ERROR") as logs):
+            self.send("screen", b"Light")
+        self.assertIn("display/screen", logs.output[0])
+        self.assertEqual(self.control.state.selection, "Light")
+        self.client.publish.reset_mock()
+        connect_client(self.client)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/display/screen", "Light", retain=True)
 
     def test_reconnect_republishes_runtime_state(self):
         """A reconnect preserves the selected screen and interval."""

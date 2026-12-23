@@ -20,6 +20,8 @@ def mock_client(test):
     test.enterContext(patch("airsensor.mqtt_manager.monotonic", return_value=0))
     client = test.enterContext(patch("airsensor.mqtt_manager.mqtt.Client", autospec=True)).return_value
     client.is_connected.return_value = True
+    client.loop_start.return_value = MQTT_ERR_SUCCESS
+    client.subscribe.return_value = (MQTT_ERR_SUCCESS, 1)
     client.publish.return_value.rc = MQTT_ERR_SUCCESS
     return client
 

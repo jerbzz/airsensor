@@ -247,6 +247,47 @@ class ApplicationTests(SensorTestCase):
         self.assertNotIn("pm25", keys)
         app.stop()
 
+    def test_mqtt_startup_errors_leave_sensing_and_display_running(self):
+        """Bad client settings or unavailable sockets must not stop local updates."""
+        self.config["mqtt"].update(enabled=True, discovery=False, base_topic="test/pi", username="test")
+        for method, error in (("username_pw_set", ValueError("private detail")),
+                              ("loop_start", OSError("private detail"))):
+            self.app = application.Airsensor(self.config)
+            with (self.subTest(method=method), patch.object(self.client, method, side_effect=error),
+                  patch.object(application, "software_version", return_value="test"),
+                  patch.object(application.DisplayManager, "_initialise"), redirect_stdout(StringIO()),
+                  self.assertLogs(application.logger, "WARNING") as logs):
+                self.app.initialise()
+                self.assertIsNone(self.app.mqtt)
+                self.assertIn("MQTT disabled", logs.output[0])
+                self.assertNotIn("private detail", logs.output[0])
+                self.app.display.update = Mock()
+                self.run_at(i / 10 for i in range(111))
+                self.assertGreater(self.app.display.update.call_count, 1)
+                self.assertEqual(self.app.display.update.call_args.args[0]["enviro"].lux, 18)
+                self.app.stop()
+
+    def test_shutdown_subscription_failure_keeps_lcd_live_until_retry(self):
+        """Recover setup on the next report without interrupting local sampling."""
+        self.config["mqtt"].update(enabled=True, discovery=False, base_topic="test/pi")
+        self.app = application.Airsensor(self.config)
+        with (patch.object(application, "software_version", return_value="test"),
+              patch.object(application.DisplayManager, "_initialise"), redirect_stdout(StringIO())):
+            self.app.initialise()
+        self.addCleanup(self.app.stop)
+        self.app.display.update = Mock()
+        with (patch.object(self.client, "subscribe", side_effect=OSError("socket closed")),
+              self.assertLogs(mqtt_manager.logger, "ERROR") as logs):
+            connect_client(self.client)
+        self.assertIn("test/pi/shutdown/set", logs.output[0])
+        self.client.publish.reset_mock()
+        self.run_at(i / 10 for i in range(111))
+        self.assertGreater(self.app.display.update.call_count, 1)
+        self.client.subscribe.assert_any_call("test/pi/shutdown/set")
+        self.client.publish.assert_any_call("test/pi/lux", 18)
+        self.client.publish.assert_called_with("test/pi/availability", "online", retain=True)
+        self.assertFalse(self.app.shutdown_request.is_set())
+
     def test_missing_mqtt_identity_leaves_local_components_running(self):
         """A missing board serial must not stop sensing or the display."""
         self.app.config["mqtt"]["enabled"] = True
