@@ -4,11 +4,12 @@ import json
 import logging
 import subprocess
 import sys
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -287,9 +288,9 @@ class ApplicationTests(SensorTestCase):
 
         executor = Mock()
         executor.submit.side_effect = submit
-        with (patch.object(application, "time") as clock,
-              patch.object(self.app.stopping, "wait", side_effect=advance)):
-            clock.monotonic.side_effect = lambda: self.now
+        clock = SimpleNamespace(monotonic=lambda: self.now)
+        with (patch.object(application, "time", clock),
+              patch.object(self.app.stopping, "wait", advance)):
             self.app._run_loop(executor)
 
     def cycle(self):
@@ -452,9 +453,44 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(sum(c.args[0].endswith("/pm25") for c in self.client.publish.call_args_list), 1)
         self.pm.return_value.read.assert_called_once()
 
+    def test_continuous_pm_reports_stay_in_step(self):
+        """A 103 ms tick must not accumulate enough drift to skip a frame in an hour."""
+        self.app.display = None
+        self.app.sensors = self.manager(pm=True)
+        self.app.sensors.read_environment = dict
+        self.app.mqtt = Mock()
+        frames = iter(range(1, 181))
+
+        def read_particles():
+            return {"pms5003": sensors.PMS5003Data(pm25=next(frames), acquired_at=self.now)}
+
+        self.app.sensors.read_particles = read_particles
+        self.run_at(ms / 1000 for ms in range(0, 3_600_000, 103))
+        reports = self.app.mqtt.publish_data.call_args_list
+        self.assertEqual([c.args[0]["pms5003"].pm25 for c in reports], list(range(1, 181)))
+
+    def test_reports_skip_missed_intervals_after_pause(self):
+        """Resume with one report and wait a full interval after a long pause."""
+        self.app.sensors = self.manager()
+        self.app.mqtt = Mock()
+        reports = []
+        self.app.mqtt.publish_data.side_effect = lambda data: reports.append(self.now)
+        self.run_at([0, 10, 95, 96, 97, 110, 114, 115])
+        self.assertEqual(reports, [10, 95, 115])
+
+    def test_disabled_particles_stay_offline_without_reads(self):
+        """Disabled PM entities still receive retained offline status at each report."""
+        self.app.sensors = self.manager()
+        self.app.sensors.read_particles = Mock(return_value={})
+        self.app.mqtt = start_reporting(make_mqtt(pm=False), self.client, sensors.EnviroData(lux=0))
+        self.run_at(range(31))
+        self.app.sensors.read_particles.assert_not_called()
+        statuses = [c for c in self.client.publish.call_args_list if c.args[0].endswith("/pms5003/availability")]
+        self.assertEqual([(c.args[1], c.kwargs["retain"]) for c in statuses], [("offline", True)] * 2)
+
     def test_pm_arriving_between_reports_is_published_once(self):
         """A fresh zero must survive local redraws until the next MQTT interval."""
-        self.app.sensors = self.manager()
+        self.app.sensors = self.manager(pm=True)
         self.app.mqtt = Mock()
         fresh = sensors.PMS5003Data(pm25=0, acquired_at=20)
         self.app.sensors.read_particles = Mock(side_effect=[{}, {"pms5003": fresh}, {}])
@@ -489,6 +525,7 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(executor.submit.call_count, 2)
 
     def test_pending_groups_warn_independently_before_any_results(self):
+        self.config["pms5003"]["enabled"] = True
         self.app.sensors = self.configured_manager(fast_inputs=True)
         self.app.sensors.read_inputs = Mock(return_value=Future())
         self.app.sensors.read_environment = Mock(return_value=Future())
@@ -623,9 +660,41 @@ class ApplicationTests(SensorTestCase):
                           if entry.args[0].endswith("/pms5003/availability")],
                          ["online", "offline", "offline", "offline", "online"])
 
+    def test_inputs_continue_while_environment_and_particles_block(self):
+        """Use the real worker pool to check repeated input reads during two stalls."""
+        self.config["pms5003"]["enabled"] = True
+        self.app.sensors = self.configured_manager(fast_inputs=True)
+        environment, particles, release = Event(), Event(), Event()
+        sampled_twice = Event()
+        samples = []
+
+        def block(started):
+            started.set()
+            release.wait()
+            return {}
+
+        def read_inputs():
+            if environment.is_set() and particles.is_set():
+                samples.append(True)
+                if len(samples) == 2:
+                    sampled_twice.set()
+            return sensors.EnviroData()
+
+        self.app.sensors.read_environment = lambda: block(environment)
+        self.app.sensors.read_particles = lambda: block(particles)
+        self.app.sensors.read_inputs = read_inputs
+        with ThreadPoolExecutor(max_workers=1) as runner:
+            running = runner.submit(self.app.run)
+            try:
+                self.assertTrue(sampled_twice.wait(timeout=3))
+            finally:
+                self.app.stopping.set()
+                release.set()
+            running.result()
+
     def test_slow_pm_does_not_delay_light_rotation_or_reporting(self):
         """A pending serial read leaves all other schedules independent."""
-        self.app.sensors = self.manager(scd=True)
+        self.app.sensors = self.manager(scd=True, pm=True)
         self.app.sensors.read_particles = Mock(return_value=Future())
         self.app.display.rotation.command("interval", b"5")
         self.light.get_lux.side_effect = lambda **kwargs: self.now

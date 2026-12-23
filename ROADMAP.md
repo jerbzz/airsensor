@@ -543,6 +543,28 @@ on both the feature branch and the merge commit. The PR unit tests also passed.
   The temporary firewall table was gone and the service remained active with zero restarts.
   The journal showed MQTT retries at 03:15:24, 03:15:56 and 03:17:00.
 
+### Phase 7.5 — Reliability and maintainability
+
+Keep the current architecture, settings, MQTT topics and Home Assistant entity
+IDs. Work locally in small stages. For each stage, add regression tests for
+changed behaviour, run `python -m unittest discover -s tests -v` and Pylint,
+and review the diff. Record Pi and broker checks separately after approval.
+
+#### 7.5A — Scheduling reliability
+
+- [x] Use `next_deadline()` for reports. With 103 ms ticks over one simulated
+  hour, all 180 continuous PM frames reached reports in order, including
+  frame 119 previously skipped. A long pause produced no catch-up burst.
+- [x] Allow three workers. With environmental and particle reads blocked
+  by events in real threads, light and proximity polling continued.
+- [x] Skip particle scheduling when the PMS5003 is disabled. Verified zero
+  reads and retained offline status on both simulated MQTT reports.
+- [ ] Verify responsiveness and concurrent sensor reads on the Pi.
+
+**Verified locally.** All 205 tests passed on Windows with Python 3.12.14.
+Pylint scored 9.48/10 with Pi driver imports and Linux-specific checks
+unresolved on Windows.
+
 ### Future features
 
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.

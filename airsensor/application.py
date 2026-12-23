@@ -128,7 +128,8 @@ class Airsensor:
         """Finish any active read before closing the hardware."""
         logger.info("Reporting every %ss", self.update_interval)
         try:
-            with ThreadPoolExecutor(max_workers=2) as executor:
+            # One worker per sampling group keeps fast inputs responsive during two slow reads.
+            with ThreadPoolExecutor(max_workers=3) as executor:
                 self._run_loop(executor)
         except KeyboardInterrupt:
             logger.info("Keyboard interrupt received")
@@ -141,8 +142,10 @@ class Airsensor:
         """Refresh the LCD independently of rotation, serial reads and reporting."""
         readings = SamplingSchedule("Environment", self.sensors.read_environment,
                                     self.ENVIRONMENT_INTERVAL, BOARD_VALID_SECONDS)
-        particles = SamplingSchedule("PMS5003", self.sensors.read_particles,
-                                     self.update_interval, self.PM_READ_WARNING_SECONDS)
+        particles = None
+        if self.sensors.pms5003 is not None:
+            particles = SamplingSchedule("PMS5003", self.sensors.read_particles,
+                                         self.update_interval, self.PM_READ_WARNING_SECONDS)
         inputs = None
         if self.sensors.inputs:
             inputs = SamplingSchedule("Light and proximity", self.sensors.read_inputs,
@@ -162,7 +165,7 @@ class Airsensor:
             now = time.monotonic()
             new_inputs = inputs.poll(executor, now) if inputs else None
             sample = readings.poll(executor, now)
-            pm = particles.poll(executor, now)
+            pm = particles.poll(executor, now) if particles else None
             if new_inputs is not None:
                 latest_inputs = new_inputs
             if sample is not None:
@@ -183,7 +186,7 @@ class Airsensor:
                 if pm_pending:
                     current["pms5003"] = latest_pm
                 self._publish(current)
-                next_report = now + self.update_interval
+                next_report = next_deadline(next_report, self.update_interval, now)
                 pm_pending = False
 
             self.stopping.wait(self.INPUT_INTERVAL)
