@@ -141,7 +141,7 @@ safety categories from these cross-sensitive channels.
 
 **Completed 21 December 2026.** The review began at `4d2e6ee` with 137 passing
 tests. The stage notes record results at each revision. See 5.5j for the
-consolidated verification at `d90f6ae` and remaining release checks.
+consolidated verification at `d90f6ae` and Phase 6 for the release checks.
 
 ### 5.5a — Remove unused code
 
@@ -421,9 +421,19 @@ Home Assistant during 5.5j.
 - [x] After 24 hours the LCD rotated normally and readings refreshed while
   held for over 30 seconds. Withdrawal advanced the screen and rotation resumed.
 
-**Phase 5 review and release checks.** The installed upgrade preserved the
-YAML checksum and produced fresh PM frames on `/dev/serial0`. Phase 6 should
-verify the following on tagged builds.
+**Phase 5 review.** The installed upgrade preserved the YAML checksum and
+produced fresh PM frames on `/dev/serial0`.
+
+## Phase 6 — Airsensor v2.0.0
+
+**Complete.** [Airsensor v2.0.0](https://github.com/jerbzz/airsensor/releases/tag/v2.0.0)
+is available at `5991136` on `main`.
+
+- [x] **6a — Installation.** Implemented tagged downloads in `install.sh` and
+  documented manual rollback between compatible v2 releases. Before each
+  release, match the embedded version and the README download URL to the new tag.
+
+### 6b — Release candidate verification
 
 - [x] Installed `v2.0.0-rc.1` on a fresh Raspberry Pi OS Lite 64-bit card
   with both optional sensors. After the requested reboot, the LCD rotated,
@@ -439,22 +449,26 @@ verify the following on tagged builds.
   Assistant received eight readings at 00:26:07, all three PM readings at
   00:26:47 and SCD41 temperature and humidity at 00:29:08.
 
-## Phase 6 and beyond
-
-- **6a** - Implemented tagged downloads in `install.sh` and documented manual
-  rollback between compatible v2 releases. Before each release, match the
-  embedded version in `install.sh` and the README download URL to the new tag.
-- **6b** - The Pi and Home Assistant both reported `v2.0.0-rc.1` at `3e84401`.
+- [x] The Pi and Home Assistant both reported `v2.0.0-rc.1` at `3e84401`.
   After a full power cycle on 23 December 2026, systemd started Airsensor at
   00:30:57 GMT with zero restarts. GPIO9 and GPIO24 were high. Home Assistant
   recorded eight readings at 00:31:58, all three PM readings at 00:32:38 and
   SCD41 temperature and humidity at 00:34:59. All 13 entities recovered.
-- [ ] **6c** - Verify the final archive and upgrade the Pi from RC1 to
-  `v2.0.0`. Confirm the YAML checksum, version in the journal and Home
-  Assistant, and fresh readings from all 13 entities before publishing.
-  The RC1 rollback and cold boot checks cover the unchanged application,
-  dependencies, configuration and service definition.
-- **6.5** - clean up documentation - "less is more"
+
+### 6c — Stable release
+
+- [x] Merged [PR #3](https://github.com/jerbzz/airsensor/pull/3) into `main`,
+  published the `v2.0.0` tag and verified the archive against `5991136`.
+- [x] Verified the stable upgrade on the Pi.
+  On 23 December 2026 the Pi upgraded from RC1 with the YAML checksum
+  unchanged. The journal and Home Assistant both reported `v2.0.0`.
+  After startup at 01:06:21 GMT, Home Assistant recorded eight readings at
+  01:06:50, all three PM readings at 01:07:30 and SCD41 temperature and
+  humidity at 01:09:51. All 13 original entity IDs were preserved.
+
+## Next up — Phase 6.5
+
+Simplify the documentation and keep the installation instructions concise.
 
 ### Post-release Pi checks
 
