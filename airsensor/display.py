@@ -79,8 +79,9 @@ class DisplayManager:
     PROXIMITY_NEAR = 1500
     PROXIMITY_FAR = 500
 
-    def __init__(self, config: dict[str, Any], *, scd41_enabled=False, pms5003_enabled=False):
+    def __init__(self, config: dict[str, Any], *, version="", scd41_enabled=False, pms5003_enabled=False):
         self.config = config
+        self.version = version
         self.disp = None
         self.img = None
         self.draw = None
@@ -291,18 +292,27 @@ class DisplayManager:
         if self.screens:
             self.current_screen = (self.current_screen + 1) % len(self.screens)
 
-    def _right(self, text, y, colour, size="tiny"):
-        """Right-align even with Pillow's bitmap fallback, which ignores anchors."""
-        font = self.fonts[size]
-        width = self.draw.textlength(text, font=font)
-        self.draw.text((155 - int(width), y), text, font=font, fill=colour)
-
     def _title(self, title):
         """Use the same heading, hold indicator and position strip on each screen."""
         self.draw.rectangle((0, 0, WIDTH - 1, 17), PANEL)
         self.draw.text((5, 1), title, font=self.fonts["small"], fill=MINT)
-        if self.hand_near or self._rotation.selected_screen is not None:
-            self._right("HOLD", 1, WHITE)
+        held = self.hand_near or self._rotation.selected_screen is not None
+        font = self.fonts["tiny"]
+        right = WIDTH - 5
+        hold_width = int(self.draw.textlength("HOLD", font=font)) if held else 0
+        if title == SCREEN_NAMES["summary"] and self.version:
+            left = 10 + self.draw.textlength(title, font=self.fonts["small"])
+            if held:
+                left += hold_width + 6
+            # Drop the development commit suffix if space is tight.
+            for label in (self.version, self.version.split(" ", 1)[0]):
+                x = right - int(self.draw.textlength(label, font=font))
+                if x >= left:
+                    self.draw.text((x, 1), label, font=font, fill=GREY)
+                    right = x - 6
+                    break
+        if held:
+            self.draw.text((right - hold_width, 1), "HOLD", font=font, fill=WHITE)
         count = len(self.screens)
         if 1 < count <= WIDTH // 3:
             for i in range(count):
@@ -389,7 +399,7 @@ class DisplayManager:
     def _render_summary(self, data: "Readings"):
         """Keep six readings in fixed positions even when a sensor is offline."""
         temp, humidity, pressure, lux, co2, pm25 = self._summary_values(data)
-        self._title("Summary")
+        self._title(SCREEN_NAMES["summary"])
         self.draw.line((80, 23, 80, 72), PANEL)
         cells = (
             (_text(temp, " °C", 1), WHITE),

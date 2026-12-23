@@ -98,7 +98,7 @@ class Airsensor:
             scd41 = self.config["scd41"]
             pms5003 = self.config["pms5003"]
             if display_settings["enabled"]:
-                self.display = DisplayManager(display_settings, scd41_enabled=scd41["enabled"],
+                self.display = DisplayManager(display_settings, version=version, scd41_enabled=scd41["enabled"],
                                               pms5003_enabled=pms5003["enabled"])
 
             self.sensors = SensorManager(

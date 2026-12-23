@@ -11,6 +11,8 @@ light and a summary. Climate uses the same primary temperature and humidity
 source as MQTT, plus BME280 pressure. Gas readings use kΩ on the LCD and
 remain in Ω over MQTT. Summary pairs temperature with humidity, pressure
 with light and CO₂ with PM2.5. Missing values keep their positions.
+The Summary header shows the running software version on the right.
+HOLD appears to its left. Development builds omit the commit hash if space is tight.
 
 ## Colours and trends
 

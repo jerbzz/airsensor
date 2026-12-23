@@ -107,6 +107,26 @@ class DisplayTests(unittest.TestCase):
         self.display.update(data)
         return [call.args[1] for call in self.display.draw.text.call_args_list]
 
+    def test_summary_version_is_right_aligned_and_leaves_room_for_hold(self):
+        lcd = self.display
+        lcd.version = "v2.2.0"
+        data = {"enviro": EnviroData(pressure=1013)}
+        self.assertEqual(self.labels("summary", data)[:2], ["Summary", "v2.2.0"])
+        self.assertEqual(lcd.draw.text.call_args_list[1].args[0], (125, 1))
+        lcd.hand_near = True
+        self.assertEqual(self.labels("summary", data)[:3], ["Summary", "v2.2.0", "HOLD"])
+        self.assertEqual(lcd.draw.text.call_args_list[2].args[0], (89, 1))
+        self.assertNotIn("v2.2.0", self.labels("temp", data))
+
+    def test_summary_shortens_development_version_only_when_needed(self):
+        lcd = self.display
+        lcd.version = "v2-dev (1234567)"
+        lcd.draw.textlength.side_effect = lambda text, **_: len(text) * 6
+        data = {"enviro": EnviroData(pressure=1013)}
+        self.assertIn(lcd.version, self.labels("summary", data))
+        lcd.hand_near = True
+        self.assertEqual(self.labels("summary", data)[:3], ["Summary", "v2-dev", "HOLD"])
+
     def test_selected_screen_survives_gestures_and_missing_data(self):
         """A pin overrides a proximity hold and keeps its place through an outage."""
         lcd = self.display
