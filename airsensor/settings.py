@@ -75,10 +75,8 @@ def _integer(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _validate_values(config):
-    """Check settings whose types alone do not prevent startup or runtime failures."""
-    general = config["general"]
-    display = config["display"]
+def _validate_general_and_display(general, display):
+    """Validate logging, timing and LCD settings."""
     _require(general["log_level"] in getLevelNamesMapping(),
              "general.log_level", "a Python logging level name")
     for field, value in (("general.update_interval", general["update_interval"]),
@@ -94,6 +92,9 @@ def _validate_values(config):
     _require(isinstance(screens, list) and all(isinstance(name, str) and name in SCREEN_NAMES for name in screens),
              "display.screens", "a list of known screen names")
 
+
+def _validate_sensors(config):
+    """Check calibration offsets, altitude and particle sensor timings."""
     for section in ("bme280", "scd41"):
         _require(_finite_number(config[section]["temperature_offset"]),
                  f"{section}.temperature_offset", "a finite number")
@@ -105,7 +106,9 @@ def _validate_values(config):
     for key in ("pm_sleep_duration", "pm_warmup_time"):
         _require(_finite_number(pm[key]) and pm[key] >= 0, f"pms5003.{key}", "a finite, non-negative number")
 
-    mqtt = config["mqtt"]
+
+def _validate_mqtt(mqtt):
+    """Check broker settings, device identity and topic names."""
     _require(_integer(mqtt["port"]) and 1 <= mqtt["port"] <= 65535,
              "mqtt.port", "a whole number from 1 to 65535")
     _require(mqtt["broker"].strip(), "mqtt.broker", "a non-empty string")
@@ -137,7 +140,9 @@ def load_config(path=DEFAULT_CONFIG_PATH):
 
     try:
         config = _with_defaults({} if values is None else values, DEFAULTS)
-        _validate_values(config)
+        _validate_general_and_display(config["general"], config["display"])
+        _validate_sensors(config)
+        _validate_mqtt(config["mqtt"])
     except ConfigError as error:
         raise ConfigError(f"{path}: {error}") from None
     return config

@@ -629,6 +629,24 @@ DejaVu Sans Bold. Physical LCD verification remains open.
 **Verified locally.** All 227 tests passed on Windows. Pylint scored 9.51/10.
 OS signal delivery and physical shutdown on the Pi remain unverified for this change.
 
+#### 7.5F — General maintenance
+
+- [x] Separate discovery construction from publishing and name optional
+  measurement arguments. Verified shared MQTT interval limits of 1–3600
+  seconds and preserved fractional and longer YAML intervals.
+- [x] Group validation by section and simplify sensor shutdown. Verified
+  field-specific errors, credential redaction, independent defaults and
+  cleanup across all eight combinations of add-ons and fast polling.
+- [x] Rename the installer flag to `defer_restart`. Simulated pending SPI
+  changes deferred restart while UART-only changes allowed startup.
+- [x] Tidy imports, names and docstrings. Documented kΩ on the LCD and in
+  the journal and verified that MQTT retains Ω for all three gas channels.
+
+**Verified locally.** All 231 tests passed on Windows. Pylint scored 9.52/10.
+Discovery messages matched before and after the changes on connection and
+reconnection in all 16 combinations of sensors, display controls and shutdown.
+The broker, hardware and installer system commands were simulated.
+
 ### Future features
 
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.

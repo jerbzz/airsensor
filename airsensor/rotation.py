@@ -4,6 +4,10 @@ from dataclasses import dataclass, replace
 from re import fullmatch
 from threading import Lock
 
+# Home Assistant commands use whole seconds. YAML accepts any positive interval.
+MIN_INTERVAL = 1
+MAX_INTERVAL = 3600
+
 SCREEN_NAMES = {
     "co2": "CO₂", "temp": "Climate", "pm": "Particulates", "gas": "Gas",
     "baro": "Pressure", "light": "Light", "summary": "Summary",
@@ -50,7 +54,7 @@ class RotationControl:
                 self._state = replace(self._state, selected_screen=self._screens.get(selection))
             elif key == "interval" and fullmatch(rb"[1-9][0-9]{0,3}(?:\.0{1,6})?", payload):
                 seconds = int(payload.split(b".")[0])
-                if seconds > 3600:
+                if not MIN_INTERVAL <= seconds <= MAX_INTERVAL:
                     return False
                 self._state = replace(self._state, seconds=seconds)
             else:

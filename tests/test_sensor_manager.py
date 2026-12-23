@@ -1,6 +1,7 @@
 """Check which drivers start and how their failures interact."""
 
 import sys
+from itertools import product
 from unittest.mock import Mock, call
 
 from tests.sensor_support import SensorTestCase, sensors
@@ -136,6 +137,24 @@ class SensorManagerTests(SensorTestCase):
                     self.assertEqual(data["scd41"] is not None, scd)
                     self.assertEqual(data["pms5003"] is not None, pm)
                     manager.close()
+
+    def test_close_releases_each_enabled_sensor_once(self):
+        """Close the light driver whether it belongs to the board or fast inputs."""
+        for scd, pm, fast in product((False, True), repeat=3):
+            with self.subTest(scd=scd, pm=pm, fast=fast):
+                self.config["scd41"]["enabled"] = scd
+                self.config["pms5003"]["enabled"] = pm
+                port = Mock()
+                self.pm.return_value.configure_mock(_serial=port)
+                self.scd.reset_mock()
+                self.heater.reset_mock()
+                manager = self.configured_manager(fast_inputs=fast)
+                manager.close()
+                self.assertEqual(self.scd.return_value.bus.close.call_count, int(scd))
+                self.assertEqual(port.close.call_count, int(pm))
+                self.heater.release.assert_called_once_with()
+                for driver in (sys.modules["bme280"].BME280, sys.modules["ltr559"].LTR559):
+                    driver.call_args.kwargs["i2c_dev"].close.assert_called_once_with()
 
     def test_disabled_sensors_are_never_started(self):
         """A disabled add-on must stay disabled even after a retry interval."""

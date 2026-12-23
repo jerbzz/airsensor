@@ -54,6 +54,13 @@ class SettingsTests(TestCase):
             with self.subTest(entry=entry), self.assertRaisesRegex(ConfigError, r"display\.screens"):
                 self.load(f"display: {{screens: [{entry}]}}")
 
+    def test_yaml_cycle_time_keeps_values_outside_mqtt_limits(self):
+        """Local intervals may be fractional or longer than one hour."""
+        for seconds in (0.5, 3601):
+            with self.subTest(seconds=seconds):
+                config = self.load(f"display: {{cycle_time: {seconds}}}")
+                self.assertEqual(config["display"]["cycle_time"], seconds)
+
     def test_light_can_be_selected_independently(self):
         """Custom lists may request light without the pressure screen."""
         config = self.load("display: {screens: [light]}")

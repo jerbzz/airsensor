@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
 
-from airsensor.rotation import RotationControl
+from airsensor.rotation import MAX_INTERVAL, MIN_INTERVAL, RotationControl
 
 if TYPE_CHECKING:
     from airsensor.sensors import Readings
@@ -50,7 +50,7 @@ class _Session(Enum):
 
 
 class MQTTManager:
-    """Manages MQTT publishing to Home Assistant"""
+    """Publish readings and handle Home Assistant commands."""
 
     def __init__(self, settings: dict[str, Any], sensor_report, version: str = "unknown",
                  *, rotation: RotationControl | None = None, shutdown_request: Event | None = None):
@@ -181,8 +181,8 @@ class MQTTManager:
         if reason_code.is_failure and not rejected:
             logger.warning("MQTT disconnected: %s, retrying", reason_code)
 
-    def _send_discovery(self):
-        """Publish one retained Home Assistant configuration for the device."""
+    def _discovery_payload(self) -> dict:
+        """Build the current Home Assistant configuration without publishing it."""
         identifier = self.device_identifier
         device = {
             "identifiers": [identifier],
@@ -225,8 +225,8 @@ class MQTTManager:
             if key == "screen":
                 component.update(platform="select", name="Display screen", options=self.rotation.options)
             else:
-                component.update(platform="number", name="Screen interval", min=1, max=3600,
-                                 step=1, mode="box", unit_of_measurement="s")
+                component.update(platform="number", name="Screen interval", min=MIN_INTERVAL,
+                                 max=MAX_INTERVAL, step=1, mode="box", unit_of_measurement="s")
             components[f"display_{key}"] = component
 
         if self.shutdown_request is not None:
@@ -242,18 +242,21 @@ class MQTTManager:
                 "qos": 0,
             }
 
-        payload = {
+        return {
             "device": device,
             "origin": {"name": "Airsensor", "sw_version": self.version},
             "availability": [online],
             "components": components,
         }
-        topic = f"{self.discovery_prefix}/device/{identifier}/config"
+
+    def _send_discovery(self):
+        """Remove a disabled shutdown button before retaining the current configuration."""
+        topic = f"{self.discovery_prefix}/device/{self.device_identifier}/config"
+        payload = self._discovery_payload()
         if not self.allow_shutdown:
             # Home Assistant needs a platform-only update to remove a previously discovered button.
-            components["shutdown"] = {"platform": "button"}
-            self._publish_current(topic, json.dumps(payload))
-            del components["shutdown"]
+            components = payload["components"] | {"shutdown": {"platform": "button"}}
+            self._publish_current(topic, json.dumps(payload | {"components": components}))
         self._publish_current(topic, json.dumps(payload), retain=True)
         logger.debug("Queued device discovery to %s", topic)
 

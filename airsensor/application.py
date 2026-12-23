@@ -1,11 +1,11 @@
 """Coordinate Airsensor startup, sampling, reporting and shutdown."""
 
 import argparse
+import logging
+import signal
+import subprocess
 import sys
 import time
-import signal
-import logging
-import subprocess
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from math import isfinite
@@ -85,7 +85,7 @@ class Airsensor:
         self.stopping.set()
 
     def initialise(self):
-        """Initialise all components"""
+        """Initialise the configured components."""
         version = software_version()
         print(f"Starting Airsensor {version}", flush=True)
 
@@ -214,7 +214,7 @@ class Airsensor:
 
     @staticmethod
     def _log_readings(data: Readings):
-        """Log available measurements, keeping gas resistance in kilohms."""
+        """Log gas resistance in kΩ while preserving the readings in Ω for MQTT."""
         def value(number, unit, decimals=0, scale=1):
             if number is None or not isfinite(number):
                 return "--"
@@ -285,6 +285,6 @@ def main(argv=None):
     try:
         app.initialise()
         app.run()
-    except Exception as e:
-        logger.exception("Fatal error: %s", e)
+    except Exception as exc:
+        logger.exception("Fatal error: %s", exc)
         sys.exit(1)

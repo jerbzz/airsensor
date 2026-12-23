@@ -80,7 +80,7 @@ class InstallerTests(unittest.TestCase):
               patch.object(install, "uart_needs_reboot", return_value=False),
               patch.object(install, "activate") as activate):
             install.main()
-        activate.assert_called_once_with(ANY, False)
+        activate.assert_called_once_with(ANY, defer_restart=False)
         return prompt, hardware
 
     def test_default_hardware_setup_enables_only_i2c_and_spi(self):
@@ -164,17 +164,17 @@ class InstallerTests(unittest.TestCase):
     def test_activation_defers_restart_if_needed(self):
         """Wait for the LCD boot overlay before starting the service."""
         release = self.directory / "candidate"
-        for reboot_required in (True, False):
-            with (self.subTest(reboot_required=reboot_required),
+        for defer_restart in (True, False):
+            with (self.subTest(defer_restart=defer_restart),
                   patch.object(install, "UNIT", self.directory / "airsensor.service"),
                   patch.object(install, "CURRENT", self.directory / "current"),
                   patch.object(Path, "symlink_to"), patch.object(Path, "replace"),
                   patch.object(install, "run") as run, patch.object(install.subprocess, "run") as command):
-                install.activate(release, reboot_required)
+                install.activate(release, defer_restart=defer_restart)
             run.assert_any_call("install", "-m", "644", "installer/50-airsensor.rules", install.POWER_RULE)
             run.assert_any_call("systemctl", "enable", "airsensor")
-            self.assertEqual(call("systemctl", "restart", "airsensor") in run.call_args_list, not reboot_required)
-            self.assertEqual(command.call_count, int(not reboot_required))
+            self.assertEqual(call("systemctl", "restart", "airsensor") in run.call_args_list, not defer_restart)
+            self.assertEqual(command.call_count, int(not defer_restart))
 
     def test_enter_leaves_both_sensors_off(self):
         """Use the shipped defaults when the user accepts both No answers."""
@@ -355,6 +355,7 @@ class RebootTests(unittest.TestCase):
         cases = (
             (False, False, False, False),
             (True, False, False, True),
+            (True, True, True, True),
             (False, True, True, True),
             (False, True, False, False),
         )
@@ -365,7 +366,7 @@ class RebootTests(unittest.TestCase):
                   patch.object(install, "uart_needs_reboot", return_value=uart_pending) as uart,
                   patch.object(install, "activate") as activate, patch("builtins.print") as progress):
                 install.install_release(pms5003)
-            activate.assert_called_once_with(ANY, spi_pending)
+            activate.assert_called_once_with(ANY, defer_restart=spi_pending)
             self.assertEqual(uart.call_count, int(pms5003 and not spi_pending))
             expected = "Airsensor installation complete."
             if should_reboot:

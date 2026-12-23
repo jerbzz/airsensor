@@ -39,26 +39,26 @@ class SensorReport:
     @staticmethod
     def _measurements(scd41, pms5003):
         """Define the stable measurement keys, metadata and reporting order."""
-        yield Measurement("co2", "CO2", "ppm", "carbon_dioxide", "mdi:molecule-co2",
+        yield Measurement("co2", "CO2", "ppm", device_class="carbon_dioxide", icon="mdi:molecule-co2",
                           availability="scd41/availability", source="scd41", enabled=scd41)
 
         for key, name, unit in (("temperature", "Temperature", "°C"), ("humidity", "Humidity", "%")):
-            yield Measurement(key, name, unit, key, source="scd41", availability=f"scd41/{key}/availability",
-                              display_precision=1, enabled=scd41)
-            yield Measurement(key, name, unit, key, display_precision=1, enabled=not scd41)
+            yield Measurement(key, name, unit, device_class=key, source="scd41",
+                              availability=f"scd41/{key}/availability", display_precision=1, enabled=scd41)
+            yield Measurement(key, name, unit, device_class=key, display_precision=1, enabled=not scd41)
 
         if scd41:
-            yield Measurement("temperature_diagnostic", "Temperature (BME280)", "°C", "temperature",
+            yield Measurement("temperature_diagnostic", "Temperature (BME280)", "°C", device_class="temperature",
                               field="temperature", diagnostic=True, display_precision=1)
-            yield Measurement("humidity_diagnostic", "Humidity (BME280)", "%", "humidity",
+            yield Measurement("humidity_diagnostic", "Humidity (BME280)", "%", device_class="humidity",
                               field="humidity", diagnostic=True, display_precision=1)
 
-        yield Measurement("pressure", "Pressure", "hPa", "pressure", display_precision=1)
+        yield Measurement("pressure", "Pressure", "hPa", device_class="pressure", display_precision=1)
         for key, name in (("pm1", "PM1"), ("pm25", "PM2.5"), ("pm10", "PM10")):
-            yield Measurement(key, name, "μg/m³", key, "mdi:smoke",
+            yield Measurement(key, name, "μg/m³", device_class=key, icon="mdi:smoke",
                               availability="pms5003/availability", source="pms5003", enabled=pms5003)
 
-        yield Measurement("lux", "Light Level", "lx", "illuminance", digits=1)
+        yield Measurement("lux", "Light Level", "lx", device_class="illuminance", digits=1)
         yield Measurement("oxi", "Oxidising Gases", "Ω", icon="mdi:molecule", field="oxidising", digits=None)
         yield Measurement("red", "Reducing Gases", "Ω", icon="mdi:molecule", field="reducing", digits=None)
         yield Measurement("nh3", "Ammonia", "Ω", icon="mdi:molecule", digits=None)

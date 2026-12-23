@@ -17,6 +17,8 @@ SCD41_VALID_SECONDS = 12
 
 @dataclass
 class SCD41Data:
+    """One CO₂ sample with temperature and humidity available after settling."""
+
     co2: int  # ppm
     temperature: float | None  # °C
     humidity: float | None  # %
@@ -29,16 +31,17 @@ class SCD41Data:
 
 @dataclass
 class EnviroData:
-    """Data from Enviro+ sensors"""
-    # Temperature & Humidity (BME280)
+    """Readings from the onboard Enviro+ sensors."""
+
+    # Temperature, humidity and pressure (BME280)
     temperature: float | None = None  # °C
     humidity: float | None = None  # %
     pressure: float | None = None  # hPa
 
-    # Gas Sensors (MICS6814)
-    oxidising: float | None = None  # Ohms
-    reducing: float | None = None  # Ohms
-    nh3: float | None = None  # Ohms
+    # Gas channel resistances in Ω (MICS6814)
+    oxidising: float | None = None
+    reducing: float | None = None
+    nh3: float | None = None
 
     # Light (LTR559)
     lux: float | None = None
@@ -49,11 +52,11 @@ class EnviroData:
 
 @dataclass
 class PMS5003Data:
+    """One particulate matter frame in µg/m³."""
 
-    # Particulate Matter
-    pm1: float | None = None  # μg/m³
-    pm25: float | None = None  # μg/m³
-    pm10: float | None = None  # μg/m³
+    pm1: float | None = None
+    pm25: float | None = None
+    pm10: float | None = None
     acquired_at: float | None = None
 
 
@@ -425,7 +428,7 @@ class EnviroSensor:
 
 
 class SensorManager:
-    """Manages all sensors"""
+    """Coordinate the configured sensor groups."""
 
     def __init__(self, *, bme280: dict, scd41: dict, pms5003: dict, fast_inputs: bool):
         bme_offset = bme280["temperature_offset"]
@@ -477,14 +480,8 @@ class SensorManager:
         return current_readings(environment, inputs, time.monotonic()) | particles
 
     def close(self):
-        """Clean shutdown of all sensors"""
-        if self.scd41:
-            self.scd41.close()
-
-        if self.pms5003:
-            self.pms5003.close()
-
-        if self.inputs:
-            self.inputs.close()
-        self.enviro.close()
+        """Release each configured sensor group."""
+        for sensor in (self.scd41, self.pms5003, self.inputs, self.enviro):
+            if sensor is not None:
+                sensor.close()
         logger.info("All sensors closed")

@@ -47,6 +47,21 @@ class RotationTests(unittest.TestCase):
             self.client.subscribe.assert_any_call(topic + "/set")
             self.assertEqual(messages[f"display/{key}"], value)
 
+    def test_interval_commands_match_discovery_limits(self):
+        """Both advertised endpoints work and neighbouring out-of-range commands fail."""
+        messages = published_messages(self.client)
+        components = json.loads(messages["homeassistant/device/test/config"])["components"]
+        interval = components["display_interval"]
+        self.assertEqual((interval["min"], interval["max"], interval["step"]), (1, 3600, 1))
+        for limit, outside in ((interval["min"], 0), (interval["max"], 3601)):
+            with self.subTest(limit=limit):
+                self.send("interval", str(limit).encode())
+                self.assertEqual(self.control.state.seconds, limit)
+                self.client.publish.reset_mock()
+                self.send("interval", str(outside).encode())
+                self.client.publish.assert_not_called()
+                self.assertEqual(self.control.state.seconds, limit)
+
     def test_single_retained_discovery_with_display_controls(self):
         """Publish one device configuration and no obsolete switch state."""
         topic = "homeassistant/device/test/config"

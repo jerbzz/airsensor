@@ -128,5 +128,8 @@ to change verbosity. The old `logging.enabled` setting has no effect.
 - `INFO` adds measurements, driver initialisation and recovery messages.
 - `DEBUG` adds driver tracebacks, PM timing, gesture and MQTT diagnostics.
 
+The LCD and journal show gas resistance in kΩ. MQTT reports whole ohms (Ω),
+so a journal reading of 82.427 kΩ corresponds to 82,427 Ω over MQTT.
+
 Review recent messages with `sudo journalctl -u airsensor --since "2 hours ago"`.
 Return to `WARNING` after troubleshooting to limit log volume.

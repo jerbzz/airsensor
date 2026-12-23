@@ -55,6 +55,8 @@ class MQTTTests(unittest.TestCase):
                     self.assertEqual(payload["origin"], {"name": "Airsensor", "sw_version": "v2-dev (abc1234)"})
                     entities = payload["components"]
                     self.assertEqual(set(entities), expected)
+                    for gas in ("oxi", "red", "nh3"):
+                        self.assertEqual(entities[gas]["unit_of_measurement"], "Ω")
                     for key, entity in entities.items():
                         self.assertEqual(entity["platform"], "sensor")
                         self.assertEqual(entity["unique_id"], f"airsensor_01-{key}")
@@ -238,6 +240,21 @@ class MQTTTests(unittest.TestCase):
                 self.assertEqual(recovered["lux"], 8)
                 self.assertEqual(recovered["availability"], "online")
                 self.assertTrue(any(c.args[0] == topic for c in self.client.publish.call_args_list))
+
+    def test_shutdown_removal_preserves_retained_discovery_on_reconnect(self):
+        """Send a temporary removal followed by the same clean payload on each connection."""
+        make_mqtt(allow_shutdown=False)
+        self.connect()
+        self.connect()
+        configs = [c for c in self.client.publish.call_args_list if c.args[0].endswith("/config")]
+        self.assertEqual(len(configs), 4)
+        self.assertEqual(configs[:2], configs[2:])
+        removal, retained = configs[:2]
+        self.assertFalse(removal.kwargs.get("retain", False))
+        self.assertTrue(retained.kwargs["retain"])
+        payload = json.loads(removal.args[1])
+        self.assertEqual(payload["components"].pop("shutdown"), {"platform": "button"})
+        self.assertEqual(payload, json.loads(retained.args[1]))
 
     def test_reconnect_repeats_discovery(self):
         """A restarted broker needs a complete set of discovery messages."""

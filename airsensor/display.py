@@ -1,9 +1,10 @@
 """Render sensor readings on the Enviro+ LCD."""
 
-import time
 import logging
+import time
 from math import isfinite
 from typing import TYPE_CHECKING, Any
+
 from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
 
@@ -43,7 +44,7 @@ def _text(value, unit="", decimals=0):
 
 
 def _resistance(ohms):
-    """Only the LCD scales raw readings to kilohms."""
+    """Format gas resistance in kΩ for the LCD."""
     if not _valid(ohms):
         return "--"
     kiloohms = ohms / 1000
@@ -74,7 +75,7 @@ def _pm_colour(key, value):
 
 
 class DisplayManager:
-    """Manages the Enviro+ ST7735 LCD display"""
+    """Manage the Enviro+ ST7735 LCD."""
 
     REFRESH_INTERVAL = 1.0
     PROXIMITY_NEAR = 1500
@@ -101,7 +102,7 @@ class DisplayManager:
         self._initialise()
 
     def _initialise(self):
-        """Initialise the display"""
+        """Initialise the display."""
         try:
             self.disp = ST7735(
                 port=0,
@@ -117,7 +118,7 @@ class DisplayManager:
             brightness = self.config["brightness"] if self.screens else 0
             self.disp.set_backlight(int(brightness * 255))
 
-            self.img = Image.new('RGB', (WIDTH, HEIGHT), color=BLACK)
+            self.img = Image.new("RGB", (WIDTH, HEIGHT), color=BLACK)
             self.draw = ImageDraw.Draw(self.img)
 
             self._load_fonts()
@@ -130,9 +131,9 @@ class DisplayManager:
             if len(self.screens) > 1:
                 logger.debug("Rotating LCD every %ss", self.config["cycle_time"])
 
-        except Exception as e:
+        except Exception as exc:
             self._backlight_off_after_error()
-            logger.error("Failed to initialise display: %s", e)
+            logger.error("Failed to initialise display: %s", exc)
             raise
 
     def _backlight_off_after_error(self):
@@ -158,10 +159,10 @@ class DisplayManager:
             self.fonts = dict.fromkeys(sizes, ImageFont.load_default())
 
     def _show_startup(self):
-        """Show startup screen"""
+        """Show the startup screen."""
         self.clear()
-        self.draw.text((10, 25), "Enviro+", font=self.fonts['large'], fill=GREEN)
-        self.draw.text((10, 50), "Initialising...", font=self.fonts['small'], fill=WHITE)
+        self.draw.text((10, 25), "Enviro+", font=self.fonts["large"], fill=GREEN)
+        self.draw.text((10, 50), "Initialising...", font=self.fonts["small"], fill=WHITE)
         self.disp.display(self.img)
 
     def show_shutdown(self):
@@ -173,7 +174,7 @@ class DisplayManager:
             self.disp.set_backlight(int(self.config["brightness"] * 255))
 
     def clear(self):
-        """Clear the display"""
+        """Clear the display."""
         self.draw.rectangle((0, 0, WIDTH, HEIGHT), BLACK)
 
     def start_refresh(self, now: float):
@@ -219,7 +220,7 @@ class DisplayManager:
         return None
 
     def update(self, data: "Readings"):
-        """Update display with current sensor data"""
+        """Draw the current readings on the selected screen."""
         if not self.disp or not self.screens:
             return
 
@@ -427,7 +428,7 @@ class DisplayManager:
             self._centre(text, 40 + 80 * column, 28 + 20 * row, colour, "small", width=76)
 
     def close(self):
-        """Clean shutdown"""
+        """Blank the LCD and switch off the backlight."""
         if self.disp:
             try:
                 self.clear()

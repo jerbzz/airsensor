@@ -210,8 +210,8 @@ def uart_needs_reboot():
     return PRIMARY_UART.name in consoles or PRIMARY_UART.resolve().name in consoles
 
 
-def activate(release, reboot_required=False):
-    """Keep the original service file for recovery."""
+def activate(release, *, defer_restart=False):
+    """Enable the service and defer restarting it only when SPI needs a reboot."""
     print("Installing and enabling the Airsensor service.", flush=True)
     if UNIT.exists() and not CURRENT.exists():
         backup = ROOT / "original.service"
@@ -224,7 +224,7 @@ def activate(release, reboot_required=False):
     run("install", "-m", "644", "airsensor.service", UNIT)
     run("systemctl", "daemon-reload")
     run("systemctl", "enable", "airsensor")
-    if not reboot_required:
+    if not defer_restart:
         print("Restarting the Airsensor service.", flush=True)
         subprocess.run(["systemctl", "reset-failed", "airsensor"], check=False)
         run("systemctl", "restart", "airsensor")
@@ -245,7 +245,7 @@ def install_release(pms5003_uart, staged_config=None):
     except BaseException:
         shutil.rmtree(release)
         raise
-    activate(release, spi_needs_reboot)
+    activate(release, defer_restart=spi_needs_reboot)
     message = "Airsensor installation complete."
     if reboot_required:
         message += " Please reboot the Pi."
