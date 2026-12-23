@@ -8,8 +8,10 @@ A standalone Raspberry Pi Zero 2 W monitor with a Pimoroni Enviro+, optional SCD
   the LCD shutdown message with simulated tests.
 - [x] Verified all 16 entities in Home Assistant on `fd4da5b`. Power-off
   required authentication with SSH connected and succeeded after logout.
-- [ ] Verify power-off with SSH connected, broker permissions and the LCD on the Pi.
-  Check that rebooting and reconnecting do not repeat the command.
+- [x] On 23 December 2026 the user verified the `8275924` trial with SSH
+  connected. The LCD showed “Shutting down…” and switched off. SSH disconnected,
+  the Pi powered off and the next boot restored v2.1.0 without repeating shutdown.
+- [ ] Verify that the broker rejects unauthorised publishers on the shutdown topic.
 
 ## Verified baseline
 
