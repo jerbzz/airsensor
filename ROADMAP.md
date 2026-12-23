@@ -490,6 +490,10 @@ guides. The [example YAML](config/config.yaml.example) lists all settings.
 
 ### Phase 7 — Display improvements
 
+**Complete.** Merged [PR #6](https://github.com/jerbzz/airsensor/pull/6)
+into `main` at `fcfbad9`. GitHub Actions passed unit tests and Pylint
+on both the feature branch and the merge commit. The PR unit tests also passed.
+
 - [x] Redesign all six screens and preview them locally with Pillow. Verify
   the primary climate source, separate light screen, three PM columns,
   gas readings in kΩ and six-value summary with partial readings.
@@ -512,7 +516,21 @@ guides. The [example YAML](config/config.yaml.example) lists all settings.
   was gone on `a02622b`. All 13 sensors, Display screen and Screen interval
   were available after settling. Removed the trial migration and verified
   one retained discovery message locally. All 192 tests passed. Pylint 9.48/10.
-- [ ] Verify hold, release and broker outages on the Pi [display trial](docs/display.md).
+- [x] User verified all six LCD layouts, subscripts, trends, sparklines,
+  HOLD and live refresh on the Pi trial at `a02622b`.
+- [x] User verified Home Assistant screen selection, gesture handling while
+  held, return to Automatic, five-second rotation and proximity gestures.
+- [x] Home Assistant reported `99fa828` with all 15 entities available at
+  03:12:33 GMT on 23 December. The selector showed Automatic and the
+  interval was 10 seconds before the MQTT interruption test.
+- [x] MQTT resilience on the Pi trial at `99fa828`,
+  23 December 2026 (GMT). The user confirmed the LCD stayed on Light and
+  kept updating. Home Assistant marked all 15 entities unavailable at 03:16:03.
+  Ten environmental sensors and both controls returned at 03:19:13 with
+  Light and the five-second interval preserved. All three PM entities
+  returned together at 03:22:14, each reporting 0 µg/m³.
+  The temporary firewall table was gone and the service remained active with zero restarts.
+  The journal showed MQTT retries at 03:15:24, 03:15:56 and 03:17:00.
 
 ### Future features
 

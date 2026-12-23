@@ -32,7 +32,7 @@ Already running Airsensor? [Record the current release path before updating](doc
 3. Boot the Pi, connect over SSH and run the following as your usual Pi user.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/refs/tags/v2.0.0/install.sh -o airsensor-install.sh &&
+curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/refs/tags/v2.1.0/install.sh -o airsensor-install.sh &&
 bash airsensor-install.sh
 ```
 
@@ -41,7 +41,8 @@ disables the serial login console.
 
 Airsensor starts automatically. The LCD cycles through available readings.
 Hold your hand over the light sensor to pause rotation and move it away
-to advance one screen.
+to advance one screen. See the [display guide](docs/display.md) for trend
+arrows, graphs and colours.
 
 ## Configuration
 
@@ -66,6 +67,10 @@ mqtt:
 If required, add `username` and `password` under `mqtt`. Restart Airsensor.
 Home Assistant discovers the device automatically. Local sensing and the LCD
 keep working if the broker goes offline.
+
+With multiple screens configured, **Display screen** holds a chosen screen
+or resumes automatic rotation. **Screen interval** sets the time between
+screens in seconds.
 
 ## Troubleshooting
 

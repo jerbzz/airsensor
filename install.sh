@@ -2,7 +2,7 @@
 # Download a tagged release. Run as your normal Raspberry Pi OS user.
 set -euo pipefail
 
-version=v2.0.0
+version=v2.1.0
 if (( $# )); then
     echo "Run bash $0 without arguments." >&2
     exit 1
