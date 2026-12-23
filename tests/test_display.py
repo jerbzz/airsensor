@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from airsensor.settings import DEFAULTS
+from airsensor.sensors import EnviroData, PMS5003Data, SCD41Data
 
 
 class DisplayTests(unittest.TestCase):
@@ -23,7 +24,8 @@ class DisplayTests(unittest.TestCase):
             self.display = display.DisplayManager(self.config | {"screens": ["co2", "pm", "baro"]})
         self.display.disp = Mock()
         self.display.draw = Mock()
-        self.display.fonts = {"small": Mock(), "medium": Mock(), "tiny": Mock()}
+        self.display.draw.textlength.return_value = 30
+        self.display.fonts = {key: Mock() for key in ("tiny", "small", "medium", "large", "huge")}
         self.display._render_co2 = Mock()
         self.display._render_pm = Mock()
         self.display._render_baro = Mock()
@@ -41,16 +43,16 @@ class DisplayTests(unittest.TestCase):
         del self.display._render_co2
         self.display.fonts["huge"] = Mock()
         for ppm, label, colour in (
-            (799, "GOOD", (0, 255, 0)),
-            (800, "MODERATE", (255, 255, 0)),
-            (999, "MODERATE", (255, 255, 0)),
-            (1000, "POOR", (255, 165, 0)),
-            (1499, "POOR", (255, 165, 0)),
-            (1500, "UNHEALTHY", (255, 0, 0)),
+            (799, "GOOD", (86, 230, 141)),
+            (800, "MODERATE", (255, 184, 52)),
+            (999, "MODERATE", (255, 184, 52)),
+            (1000, "POOR", (255, 184, 52)),
+            (1499, "POOR", (255, 184, 52)),
+            (1500, "UNHEALTHY", (255, 89, 81)),
         ):
             sample = SimpleNamespace(co2=ppm, temperature=None, humidity=None)
             self.check_colours("co2", {"scd41": sample}, {label: colour, str(ppm): colour})
-            self.check_colours("summary", {"scd41": sample}, {f"CO2: {ppm}ppm": colour})
+            self.check_colours("summary", {"scd41": sample}, {f"{ppm} ppm": colour})
 
     def check_colours(self, screen, data, expected):
         """Compare rendered text colours without relying on draw order."""
@@ -66,25 +68,75 @@ class DisplayTests(unittest.TestCase):
         """Use the same PM colours on the detail and summary screens."""
         del self.display._render_pm
         self.display.fonts["large"] = Mock()
-        for value, colour in ((11, (0, 255, 0)), (12, (255, 255, 0)), (34, (255, 255, 0)), (35, (255, 0, 0))):
+        for value, colour in ((11, (86, 230, 141)), (12, (255, 184, 52)), (34, (255, 184, 52)), (35, (255, 89, 81))):
             sample = SimpleNamespace(pm1=None, pm25=value, pm10=None, acquired_at=None)
             self.check_colours("pm", {"pms5003": sample}, {str(value): colour})
-            self.check_colours("summary", {"pms5003": sample}, {f"PM2.5: {value} μg/m³": colour})
+            self.check_colours("summary", {"pms5003": sample}, {f"{value} μg/m³": colour})
 
-    def test_gas_and_weather_colours(self):
-        """Keep adjacent values distinct on the gas and weather screens."""
-        env = SimpleNamespace(oxidising=1000, reducing=2000, nh3=3000, pressure=1013, lux=45)
+    def test_gas_and_light_colours(self):
+        """Round the LCD only and keep raw resistance for reporting."""
+        env = EnviroData(oxidising=82427, reducing=180923, nh3=123070, pressure=1013, lux=45)
         self.check_colours("gas", {"enviro": env}, {
-            "Oxidising: 1000 Ω": self.lcd.ORANGE,
-            "Reducing: 2000 Ω": self.lcd.LIGHT_BLUE,
-            "NH3: 3000 Ω": self.lcd.GREEN,
+            "82.4": self.lcd.WHITE, "181": self.lcd.WHITE,
+            "123": self.lcd.WHITE, "Gas  /  kΩ": self.lcd.MINT, "NH₃": self.lcd.GREY,
         })
+        self.assertEqual(env.reducing, 180923)
+        self.check_colours("light", {"enviro": env}, {"45.0": self.lcd.WHITE})
+
+    def test_default_order_and_custom_pressure(self):
+        """Legacy screen lists remain usable without editing the YAML."""
+        with patch.object(self.lcd.DisplayManager, "_initialise"):
+            lcd = self.lcd.DisplayManager(self.config)
+        self.assertEqual(lcd.screens, ["co2", "temp", "pm", "gas", "light", "summary"])
+        self.assertIn("baro", self.config["screens"])
         del self.display._render_baro
-        self.display.fonts["large"] = Mock()
-        self.check_colours("baro", {"enviro": env}, {
-            "1013.0": self.lcd.WHITE,
-            "Light: 45.0 lux": self.lcd.YELLOW,
+        self.assertEqual(self.labels("baro", {"enviro": EnviroData(pressure=1001, lux=42)}),
+                         ["Pressure  /  hPa", "1001.0"])
+
+    def labels(self, screen, data):
+        """Render one screen and return the text in drawing order."""
+        self.display.screens = [screen]
+        self.display.draw.text.reset_mock()
+        self.display.update(data)
+        return [call.args[1] for call in self.display.draw.text.call_args_list]
+
+    def test_partial_pm_uses_three_columns(self):
+        """A missing PM2.5 sample leaves both neighbours on screen."""
+        del self.display._render_pm
+        labels = self.labels("pm", {"pms5003": PMS5003Data(0, None, 123)})
+        self.assertEqual(labels[1:], ["PM1", "0", "PM2.5", "--", "PM10", "123"])
+        positions = [call.args[0] for call in self.display.draw.text.call_args_list[2::2]]
+        self.assertEqual(positions, [(27, 48), (80, 48), (133, 48)])
+
+    def test_independent_particle_colours(self):
+        """Each column responds to its own reading."""
+        del self.display._render_pm
+        self.check_colours("pm", {"pms5003": PMS5003Data(6, 22, 84)}, {
+            "6": self.lcd.GREEN, "22": self.lcd.AMBER, "84": self.lcd.RED,
         })
+        self.check_colours("pm", {"pms5003": PMS5003Data(12, 35, 50)}, {
+            "12": self.lcd.AMBER, "35": self.lcd.RED, "50": self.lcd.AMBER,
+        })
+
+    def test_arrows_stay_out_of_headers_and_summary(self):
+        """A cached reading must not move the arrow or alter summary content."""
+        del self.display._render_co2
+        data = {"scd41": SCD41Data(1600, 22, 44, 300), "enviro": EnviroData(lux=60, acquired_at=300)}
+        for name in ("co2", "lux"):
+            trend = self.display.trends.channels[name]
+            start = 300 - trend.seconds
+            for stamp in range(start, 301, 5):
+                trend.record(stamp, stamp - start, stamp)
+        with patch("time.monotonic", return_value=300):
+            for name, y in (("co2", 50), ("light", 39)):
+                labels = self.labels(name, data)
+                calls = self.display.draw.text.call_args_list
+                self.assertEqual(calls[labels.index("↑")].args[0], (147, y))
+                if name == "co2":
+                    status = calls[labels.index("UNHEALTHY")]
+                    self.assertEqual(status.kwargs["font"], self.display.fonts["medium"])
+                    self.assertEqual(status.kwargs["fill"], self.lcd.RED)
+            self.assertNotIn("↑", self.labels("summary", data))
 
     def test_missing_font_uses_fallback_for_all_sizes(self):
         """Pillow can raise OSError when it cannot open a font."""
@@ -117,6 +169,25 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(self.display.current_screen, 0)
         self.assertTrue(self.display.poll_refresh(22, None))
         self.assertEqual(self.display.current_screen, 1)
+
+    def test_pause_keeps_refresh_and_manual_navigation(self):
+        """Resume with a full interval even after a long pause."""
+        self.display.rotation.command("rotation", b"OFF")
+        self.display.poll_refresh(0, None)
+        self.assertTrue(self.display.poll_refresh(11, None))
+        self.assertEqual(self.display.current_screen, 0)
+        self.display.poll_refresh(12, SimpleNamespace(proximity=1800))
+        self.assertTrue(self.display.poll_refresh(12.1, SimpleNamespace(proximity=0)))
+        self.display.poll_refresh(32, None)
+        self.assertEqual(self.display.current_screen, 1)
+        self.display.rotation.command("interval", b"4.0")
+        self.display.rotation.command("rotation", b"ON")
+        self.display.poll_refresh(33, None)
+        self.display.poll_refresh(36.9, None)
+        self.assertEqual(self.display.current_screen, 1)
+        self.display.poll_refresh(37, None)
+        self.assertEqual(self.display.current_screen, 2)
+        self.assertEqual(self.display.config["cycle_time"], 10)
 
     def test_withdrawal_redraws_between_refreshes_and_restarts_rotation(self):
         self.display.start_refresh(0)
@@ -187,7 +258,7 @@ class DisplayTests(unittest.TestCase):
         """Skip missing CO2 and warming-up PM to display a healthy barometer."""
         data = {
             "scd41": None,
-            "pms5003": SimpleNamespace(pm25=None),
+            "pms5003": PMS5003Data(),
             "enviro": SimpleNamespace(pressure=1001),
         }
         self.display.update(data)
@@ -225,31 +296,27 @@ class DisplayTests(unittest.TestCase):
         self.display.disp.display.assert_not_called()
 
     def test_environmental_display_precision(self):
-        """Keep one decimal place on the temperature, weather and summary screens."""
-        del self.display._render_baro
-        self.display.fonts["large"] = Mock()
-        env = SimpleNamespace(temperature=21.876, humidity=48.327, pressure=1001.784, lux=18.123)
-        scd = SimpleNamespace(co2=701, temperature=20.234, humidity=50.678)
-        for screen, expected in (
-            ("temp", ("21.9°C", "48.3%", "20.2°C", "50.7%")),
-            ("baro", ("1001.8", "Light: 18.1 lux")),
-            ("summary", ("Temp: 20.2°C", "RH: 50.7%")),
-        ):
-            with self.subTest(screen=screen):
-                self.display.screens = [screen]
-                self.display.draw.text.reset_mock()
-                self.display.update({"enviro": env, "scd41": scd})
-                labels = [message.args[1] for message in self.display.draw.text.call_args_list]
-                for label in expected:
-                    self.assertIn(label, labels)
+        """Use only the selected primary sensor and keep summary positions stable."""
+        env = EnviroData(temperature=21.876, humidity=48.327, pressure=1001.784, lux=18.123)
+        data = {"enviro": env, "scd41": SCD41Data(701, 20.234, 50.678, 0), "pms5003": PMS5003Data(0, 2, 3)}
+        self.assertEqual(self.labels("light", data), ["Light  /  lux", "18.1"])
+        self.assertEqual(self.labels("summary", {"enviro": env}),
+                         ["Summary", "21.9 °C", "48.3 %", "1001.8 hPa", "18.1 lx", "--", "--"])
+        self.display.climate_source = "scd41"
+        self.assertEqual(self.labels("temp", data),
+                         ["Climate", "Temp", "20.2 °C", "Humidity", "50.7 %", "Pressure", "1001.8 hPa"])
+        self.assertEqual(self.labels("summary", data),
+                         ["Summary", "20.2 °C", "50.7 %", "1001.8 hPa", "18.1 lx", "701 ppm", "2 μg/m³"])
+        del self.display._render_co2
+        self.assertEqual(self.labels("co2", data), ["CO₂  /  ppm", "701", "GOOD"])
 
     def test_partial_readings_keep_valid_text(self):
         """Exercise actual format strings without needing an LCD."""
         cases = [
-            ("temp", SimpleNamespace(temperature=21.5, humidity=None), "21.5"),
-            ("temp", SimpleNamespace(temperature=float("nan"), humidity=0), "0.0%"),
-            ("gas", SimpleNamespace(oxidising=1000, reducing=None, nh3=3000), "3000"),
-            ("gas", SimpleNamespace(oxidising=None, reducing=2000, nh3=float("inf")), "2000"),
+            ("temp", EnviroData(temperature=21.5, humidity=None), "21.5"),
+            ("temp", EnviroData(temperature=float("nan"), humidity=0), "0.0 %"),
+            ("gas", SimpleNamespace(oxidising=1000, reducing=None, nh3=3000), "3.0"),
+            ("gas", SimpleNamespace(oxidising=None, reducing=2000, nh3=float("inf")), "2.0"),
         ]
         for screen, env, expected in cases:
             with self.subTest(screen=screen):
@@ -261,16 +328,11 @@ class DisplayTests(unittest.TestCase):
                 self.assertNotRegex(" ".join(labels).lower(), "nan|inf|none")
 
     def test_scd41_settling_shows_placeholders(self):
-        """Keep CO2 and both temperature sources visible without a thermal spike."""
-        del self.display._render_co2
-        self.display.fonts["huge"] = Mock()
-        scd = SimpleNamespace(co2=701, temperature=None, humidity=None)
-        env = SimpleNamespace(temperature=21.5, humidity=48)
-        for screen, expected in (("co2", ("701", "--  --")), ("temp", ("SCD41:", "--", "48.0%"))):
-            with self.subTest(screen=screen):
-                self.display.screens = [screen]
-                self.display.draw.text.reset_mock()
-                self.display.update({"enviro": env, "scd41": scd})
-                labels = [message.args[1] for message in self.display.draw.text.call_args_list]
-                for label in expected:
-                    self.assertIn(label, labels)
+        """Neither settling nor a failure switches to the diagnostic sensor."""
+        self.display.climate_source = "scd41"
+        env = EnviroData(temperature=21.5, humidity=48, pressure=1013)
+        for sample in (SCD41Data(701, None, None, 0), None):
+            data = {"enviro": env, "scd41": sample}
+            self.assertEqual(self.labels("temp", data),
+                             ["Climate", "Temp", "--", "Humidity", "--", "Pressure", "1013.0 hPa"])
+            self.assertEqual(self.labels("summary", data)[1:3], ["--", "--"])

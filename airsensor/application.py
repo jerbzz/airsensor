@@ -94,7 +94,7 @@ class Airsensor:
         try:
             display_settings = self.config["display"]
             if display_settings["enabled"]:
-                self.display = DisplayManager(display_settings)
+                self.display = DisplayManager(display_settings, scd41_enabled=self.config["scd41"]["enabled"])
 
             scd41 = self.config["scd41"]
             pms5003 = self.config["pms5003"]
@@ -109,7 +109,8 @@ class Airsensor:
             if mqtt["enabled"]:
                 report = SensorReport(scd41_enabled=scd41["enabled"], pms5003_enabled=pms5003["enabled"])
                 try:
-                    self.mqtt = MQTTManager(mqtt, report, version)
+                    rotation = self.display.rotation if self.display and len(display_settings["screens"]) > 1 else None
+                    self.mqtt = MQTTManager(mqtt, report, version, rotation=rotation)
                 except MQTTSetupError as error:
                     logger.warning("MQTT disabled: %s", error)
 

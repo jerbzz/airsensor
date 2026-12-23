@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING, Any
 from PIL import Image, ImageDraw, ImageFont
 from ST7735 import ST7735
 
+from airsensor.rotation import RotationControl
+from airsensor.trends import DisplayTrends
+
 if TYPE_CHECKING:
     from airsensor.sensors import Readings
 
@@ -18,16 +21,14 @@ WIDTH = 160
 HEIGHT = 80
 
 BLACK = (0, 0, 0)
-DARK_GREY = (100, 100, 100)
-GREY = (150, 150, 150)
+PANEL = (15, 36, 46)
+MINT = (102, 238, 205)
+GREY = (177, 196, 207)
 LIGHT_GREY = (200, 200, 200)
 WHITE = (255, 255, 255)
-GREEN = (0, 255, 0)
-YELLOW = (255, 255, 0)
-RED = (255, 0, 0)
-ORANGE = (255, 150, 0)
-AMBER = (255, 165, 0)
-LIGHT_BLUE = (100, 200, 255)
+GREEN = (86, 230, 141)
+RED = (255, 89, 81)
+AMBER = (255, 184, 52)
 
 
 def _valid(value):
@@ -40,22 +41,34 @@ def _text(value, unit="", decimals=0):
     return f"{value:.{decimals}f}{unit}" if _valid(value) else "--"
 
 
+def _resistance(ohms):
+    """Only the LCD scales raw readings to kilohms."""
+    if not _valid(ohms):
+        return "--"
+    kiloohms = ohms / 1000
+    return _text(kiloohms, "", 1 if round(kiloohms, 1) < 100 else 0)
+
+
 def _co2_status(co2):
     """Keep the CO2 label and its colour together at each threshold."""
     if co2 < 800:
         return "GOOD", GREEN
     if co2 < 1000:
-        return "MODERATE", YELLOW
+        return "MODERATE", AMBER
     if co2 < 1500:
         return "POOR", AMBER
     return "UNHEALTHY", RED
 
 
-def _pm_colour(pm25):
-    if pm25 < 12:
+def _pm_colour(key, value):
+    """Instantaneous LCD cues only. These are not exposure limits."""
+    if not _valid(value):
+        return GREY
+    low, high = (50, 80) if key == "pm10" else (12, 35)
+    if value < low:
         return GREEN
-    if pm25 < 35:
-        return YELLOW
+    if value < high:
+        return AMBER
     return RED
 
 
@@ -66,7 +79,7 @@ class DisplayManager:
     PROXIMITY_NEAR = 1500
     PROXIMITY_FAR = 500
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any], *, scd41_enabled=False):
         self.config = config
         self.disp = None
         self.img = None
@@ -76,7 +89,14 @@ class DisplayManager:
         self._next_screen = None
         self._next_refresh = 0.0
         self.hand_near = False
-        self.screens = config["screens"]
+        self.climate_source = "scd41" if scd41_enabled else "enviro"
+        self.trends = DisplayTrends(self.climate_source)
+        # Existing lists with both screens now show pressure under Climate.
+        self.screens = config["screens"].copy()
+        if "temp" in self.screens and "light" not in self.screens:
+            self.screens = ["light" if name == "baro" else name for name in self.screens]
+        self.rotation = RotationControl(config["cycle_time"])
+        self._rotation = self.rotation.state
         self._initialise()
 
     def _initialise(self):
@@ -144,14 +164,18 @@ class DisplayManager:
         """Advance timers and return whether to draw a frame on this tick."""
         if not self.screens:
             return False
-        if self._next_screen is None:
-            self._next_screen = now + self.config["cycle_time"]
+        state = self.rotation.state
+        if self._next_screen is None or state != self._rotation:
+            if self._next_screen is not None:
+                self._next_refresh = now
+            self._rotation = state
+            self._next_screen = now + state.seconds
 
         # No new sample leaves a hold intact. A failed sample releases it.
         withdrawn = controls is not None and self.hand_withdrawn(controls.proximity)
-        if withdrawn or (not self.hand_near and now >= self._next_screen):
+        if withdrawn or (state.automatic and not self.hand_near and now >= self._next_screen):
             self.next_screen()
-            self._next_screen = now + self.config["cycle_time"]
+            self._next_screen = now + state.seconds
             self._next_refresh = now
 
         if now < self._next_refresh:
@@ -178,6 +202,7 @@ class DisplayManager:
         if not self.disp or not self.screens:
             return
 
+        self.trends.update(data, time.monotonic())
         screen_name = self._select_screen(data)
         self.clear()
         if screen_name is None:
@@ -192,32 +217,46 @@ class DisplayManager:
             self._render_gas(data)
         elif screen_name == "baro":
             self._render_baro(data)
+        elif screen_name == "light":
+            self._title("Light  /  lux")
+            self._centre(_text(data["enviro"].lux, decimals=1), 72, 39, WHITE, "huge", 130)
+            self._trend("lux", 147, 39, sparkline=True)
         elif screen_name == "summary":
             self._render_summary(data)
 
         self.disp.display(self.img)
 
-    @staticmethod
-    def _is_screen_available(screen_name: str, data: "Readings") -> bool:
-        """Skip screens with no usable readings."""
+    def _is_screen_available(self, screen_name: str, data: "Readings") -> bool:
+        """Skip empty screens, retaining partial readings and zero values."""
         scd = data.get("scd41")
         pm = data.get("pms5003")
         env = data.get("enviro")
-        if screen_name == "co2":
-            return scd is not None and _valid(scd.co2)
         if screen_name == "pm":
-            return pm is not None and _valid(pm.pm25)
-        if screen_name == "temp":
-            return any(source and (_valid(source.temperature) or _valid(source.humidity))
-                       for source in (scd, env))
+            return pm is not None and any(_valid(v) for v in (pm.pm1, pm.pm25, pm.pm10))
         if screen_name == "gas":
             return env is not None and any(_valid(v) for v in (env.oxidising, env.reducing, env.nh3))
+        if screen_name == "co2":
+            return scd is not None and _valid(scd.co2)
         if screen_name == "baro":
-            return env is not None and (_valid(env.pressure) or _valid(env.lux))
+            return env is not None and _valid(env.pressure)
+        if screen_name == "light":
+            return env is not None and _valid(env.lux)
         if screen_name == "summary":
-            return ((scd is not None and any(_valid(v) for v in (scd.co2, scd.temperature, scd.humidity)))
-                    or (pm is not None and _valid(pm.pm25)))
-        return False
+            return any(_valid(value) for value in self._summary_values(data))
+        return screen_name == "temp" and any(_valid(value) for value in self._climate_values(data))
+
+    def _climate_values(self, data):
+        source = data.get(self.climate_source)
+        env = data.get("enviro")
+        return (source.temperature if source else None, source.humidity if source else None,
+                env.pressure if env else None)
+
+    def _summary_values(self, data):
+        scd = data.get("scd41")
+        pm = data.get("pms5003")
+        env = data.get("enviro")
+        return (*self._climate_values(data), env.lux if env else None,
+                scd.co2 if scd else None, pm.pm25 if pm else None)
 
     def hand_withdrawn(self, proximity: int | None) -> bool:
         """Hold on approach and advance only on a confirmed withdrawal."""
@@ -239,128 +278,118 @@ class DisplayManager:
         if self.screens:
             self.current_screen = (self.current_screen + 1) % len(self.screens)
 
-    def _title(self, title, size="small"):
-        self.draw.text((5, 2), title, font=self.fonts[size], fill=LIGHT_GREY)
+    def _right(self, text, y, colour, size="tiny"):
+        """Right-align even with Pillow's bitmap fallback, which ignores anchors."""
+        font = self.fonts[size]
+        width = self.draw.textlength(text, font=font)
+        self.draw.text((155 - int(width), y), text, font=font, fill=colour)
+
+    def _title(self, title):
+        """Use the same heading, hold indicator and position strip on each screen."""
+        self.draw.rectangle((0, 0, WIDTH - 1, 17), PANEL)
+        self.draw.text((5, 1), title, font=self.fonts["small"], fill=MINT)
+        if self.hand_near or not self._rotation.automatic:
+            label = "HOLD" if self.hand_near else "PAUSE"
+            self._right(label, 1, WHITE)
+        count = len(self.screens)
+        if 1 < count <= WIDTH // 3:
+            for i in range(count):
+                colour = MINT if i == self.current_screen else PANEL
+                self.draw.line((i * WIDTH // count, 79, (i + 1) * WIDTH // count - 2, 79), colour, width=2)
+
+    def _centre(self, text, x, y, colour, size, width=150):
+        """Fit long readings within their column."""
+        sizes = ("huge", "large", "medium", "small", "tiny")
+        for name in sizes[sizes.index(size):]:
+            font = self.fonts[name]
+            if self.draw.textlength(text, font=font) <= width:
+                break
+        self.draw.text((x, y), text, font=font, fill=colour, anchor="mm")
+
+    def _trend(self, key, x, y, *, sparkline=False):
+        channel = self.trends.channels[key]
+        arrow = channel.arrow()
+        if arrow:
+            self._centre(arrow, x, y, GREY, "medium")
+        if sparkline:
+            points = channel.points()
+            if points:
+                self.draw.line(points, GREY)
 
     def _render_co2(self, data: "Readings"):
-        """Render main CO2 screen (large CO2 value)"""
-        scd41 = data.get('scd41')
-        co2 = scd41.co2
+        co2 = data["scd41"].co2
         label, colour = _co2_status(co2)
+        self._title("CO₂  /  ppm")
+        self._centre(str(co2), 80, 29, colour, "large")
+        self._centre(label, 80, 50, colour, "medium")
+        self._trend("co2", 147, 50, sparkline=True)
 
-        self._title("CO2", "medium")
-
-        # Large CO2 value
-        self.draw.text((10, 20), str(co2), font=self.fonts['huge'], fill=colour)
-
-        # Unit and status
-        self.draw.text((110, 30), "ppm", font=self.fonts['small'], fill=LIGHT_GREY)
-        self.draw.text((5, 58), label, font=self.fonts['small'], fill=colour)
-
-        # Temperature and humidity (small)
-        temp_text = f"{_text(scd41.temperature, '°C', 1)}  {_text(scd41.humidity, '%')}"
-        self.draw.text((80, 58), temp_text, font=self.fonts['tiny'], fill=GREY)
+    def _rows(self, rows):
+        """Reserve the right margin for arrows even before history is ready."""
+        for index, (key, label, text) in enumerate(rows):
+            y = 28 + index * 20
+            self.draw.text((5, y), label, font=self.fonts["small"], fill=GREY, anchor="lm")
+            size = "medium" if self.draw.textlength(text, font=self.fonts["medium"]) <= 74 else "small"
+            self.draw.text((134, y), text, font=self.fonts[size], fill=WHITE, anchor="rm")
+            self._trend(key, 147, y)
 
     def _render_temp(self, data: "Readings"):
-        """Keep either measurement visible when the other is missing."""
-        self._title("Temperature & Humidity")
-
-        y = 18
-        for label, source in (("SCD41:", data.get("scd41")), ("Enviro:", data.get("enviro"))):
-            if not source:
-                continue
-            self.draw.text((5, y), label, font=self.fonts['tiny'], fill=DARK_GREY)
-            temp = _text(source.temperature, "°C", 1)
-            humidity = _text(source.humidity, "%", 1)
-            self.draw.text((10, y + 12), temp, font=self.fonts['medium'], fill=ORANGE)
-            self.draw.text((90, y + 12), humidity, font=self.fonts['medium'], fill=LIGHT_BLUE)
-            y += 30
+        temperature, humidity, pressure = self._climate_values(data)
+        self._title("Climate")
+        self._rows((
+            ("temperature", "Temp", _text(temperature, " °C", 1)),
+            ("humidity", "Humidity", _text(humidity, " %", 1)),
+            ("pressure", "Pressure", _text(pressure, " hPa", 1)),
+        ))
 
     def _render_pm(self, data: "Readings"):
-        """Render particulate matter screen"""
-        pms = data.get('pms5003')
-        self._title("Particulate Matter")
+        pm = data["pms5003"]
+        self._title("PM  /  μg/m³")
+        if _valid(pm.acquired_at):
+            age = max(0, int(time.monotonic() - pm.acquired_at))
+            age_text = f"{age}s" if age < 180 else f"{age // 60}:{age % 60:02d}"
+            self._centre("Live" if age < 3 else age_text, 99, 9, GREY, "tiny", 36)
 
-        # Show data age if available
-        if _valid(pms.acquired_at):
-            age_seconds = max(0, time.monotonic() - pms.acquired_at)
-            if age_seconds < 3:
-                age_text = "Live"
-                age_colour = GREEN
-            elif age_seconds < 180:
-                age_text = f"{int(age_seconds)}s"
-                age_colour = YELLOW
-            else:
-                minutes, seconds = divmod(int(age_seconds), 60)
-                age_text = f"{minutes}:{seconds:02d}"
-                age_colour = GREY
-
-            self.draw.text((130, 2), age_text, font=self.fonts['tiny'], fill=age_colour)
-
-        # PM2.5 - most important
-        self.draw.text((5, 22), "PM2.5:", font=self.fonts['small'], fill=GREY)
-        self.draw.text((10, 38), f"{pms.pm25:.0f}", font=self.fonts['large'], fill=_pm_colour(pms.pm25))
-        self.draw.text((80, 44), "μg/m³", font=self.fonts['tiny'], fill=GREY)
-
-        # PM1 and PM10 (smaller)
-        y = 64
-        if _valid(pms.pm1):
-            self.draw.text((5, y), f"PM1: {pms.pm1:.0f}", font=self.fonts['tiny'], fill=DARK_GREY)
-        if _valid(pms.pm10):
-            self.draw.text((85, y), f"PM10: {pms.pm10:.0f}", font=self.fonts['tiny'], fill=DARK_GREY)
+        for x in (53, 106):
+            self.draw.line((x, 23, x, 72), PANEL)
+        columns = ((27, "PM1", "pm1", pm.pm1), (80, "PM2.5", "pm25", pm.pm25), (133, "PM10", "pm10", pm.pm10))
+        size = "medium" if any(len(_text(value)) > 3 for _, _, _, value in columns) else "large"
+        for x, label, key, value in columns:
+            self._centre(label, x, 28, GREY, "small", 48)
+            self._centre(_text(value), x, 48, _pm_colour(key, value), size, 48)
+            self._trend(key, x, 68)
 
     def _render_gas(self, data: "Readings"):
-        """Render gas sensor screen"""
-        enviro = data.get('enviro')
-
-        self._title("Gas Sensors")
-
-        rows = (
-            ("Oxidising", enviro.oxidising, ORANGE),
-            ("Reducing", enviro.reducing, LIGHT_BLUE),
-            ("NH3", enviro.nh3, GREEN),
-        )
-        for index, (label, value, colour) in enumerate(rows):
-            text = f"{label}: {_text(value, ' Ω')}"
-            self.draw.text((5, 22 + index * 18), text, font=self.fonts['small'], fill=colour)
+        env = data["enviro"]
+        self._title("Gas  /  kΩ")
+        self._rows((
+            ("oxidising", "Oxidising", _resistance(env.oxidising)),
+            ("reducing", "Reducing", _resistance(env.reducing)),
+            ("nh3", "NH₃", _resistance(env.nh3)),
+        ))
 
     def _render_baro(self, data: "Readings"):
-        """Render weather/pressure screen"""
-        enviro = data.get('enviro')
-
-        self._title("Weather")
-
-        # Pressure (large)
-        self.draw.text((10, 25), _text(enviro.pressure, decimals=1), font=self.fonts['large'], fill=WHITE)
-        self.draw.text((110, 32), "hPa", font=self.fonts['small'], fill=GREY)
-
-        if _valid(enviro.lux):
-            self.draw.text((5, 58), f"Light: {enviro.lux:.1f} lux", font=self.fonts['tiny'], fill=YELLOW)
+        """Keep pressure accessible in custom rotations without Climate."""
+        self._title("Pressure  /  hPa")
+        self._centre(_text(data["enviro"].pressure, decimals=1), 72, 47, WHITE, "huge", 130)
+        self._trend("pressure", 147, 47)
 
     def _render_summary(self, data: "Readings"):
-        """Render all-in-one summary screen"""
-        scd41 = data.get('scd41')
-        pms = data.get('pms5003')
-
+        """Keep six readings in fixed positions even when a sensor is offline."""
+        temp, humidity, pressure, lux, co2, pm25 = self._summary_values(data)
         self._title("Summary")
-
-        y = 18
-
-        if scd41 and _valid(scd41.co2):
-            _, colour = _co2_status(scd41.co2)
-            self.draw.text((5, y), f"CO2: {scd41.co2}ppm", font=self.fonts['small'], fill=colour)
-            y += 14
-
-        if scd41 and _valid(scd41.temperature):
-            self.draw.text((5, y), f"Temp: {scd41.temperature:.1f}°C", font=self.fonts['tiny'], fill=ORANGE)
-            y += 11
-
-        if scd41 and _valid(scd41.humidity):
-            self.draw.text((5, y), f"RH: {scd41.humidity:.1f}%", font=self.fonts['tiny'], fill=LIGHT_BLUE)
-            y += 11
-
-        if pms and _valid(pms.pm25):
-            self.draw.text((5, y), f"PM2.5: {pms.pm25:.0f} μg/m³", font=self.fonts['tiny'], fill=_pm_colour(pms.pm25))
+        self.draw.line((80, 23, 80, 72), PANEL)
+        cells = (
+            (_text(temp, " °C", 1), WHITE),
+            (_text(humidity, " %", 1), WHITE),
+            (_text(pressure, " hPa", 1), WHITE),
+            (_text(lux, " lx", 1), WHITE),
+            (_text(co2, " ppm"), _co2_status(co2)[1] if _valid(co2) else GREY),
+            (_text(pm25, " μg/m³"), _pm_colour("pm25", pm25)),
+        )
+        for index, (text, colour) in enumerate(cells):
+            row, column = divmod(index, 2)
+            self._centre(text, 40 + 80 * column, 28 + 20 * row, colour, "small", 76)
 
     def close(self):
         """Clean shutdown"""

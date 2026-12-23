@@ -7,6 +7,7 @@ from contextlib import ExitStack, redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from airsensor import mqtt_manager, settings
@@ -105,7 +106,7 @@ class ApplicationTests(SensorTestCase):
             app.initialise()
 
         self.assertEqual(app.update_interval, 20)
-        display.assert_called_once_with(app.config["display"])
+        display.assert_called_once_with(app.config["display"], scd41_enabled=app.config["scd41"]["enabled"])
         manager.assert_called_once_with(
             bme280=app.config["bme280"], scd41=app.config["scd41"], pms5003=app.config["pms5003"], fast_inputs=True,
         )
@@ -126,6 +127,28 @@ class ApplicationTests(SensorTestCase):
                 self.assertEqual(app.sensors.read_environment()["enviro"].lux, 18)
                 app.stop()
 
+    def test_local_rotation_continues_with_new_interval_while_disconnected(self):
+        """A real display manager and MQTT manager share the same runtime settings."""
+        self.config["mqtt"].update(enabled=True, base_topic="test/display", discovery=False)
+        with (patch.object(application.DisplayManager, "_initialise"),
+              patch.object(application, "software_version", return_value="test"),
+              redirect_stdout(StringIO())):
+            self.app.initialise()
+        self.app.display.close = Mock()
+        self.addCleanup(self.app.stop)
+        connect_client(self.client)
+        lcd = self.app.display
+        lcd.poll_refresh(0, None)
+        message = SimpleNamespace(topic="test/display/display/interval/set", payload=b"3", retain=False)
+        self.client.on_message(self.client, None, message)
+        lcd.poll_refresh(1, None)
+        self.client.is_connected.return_value = False
+        self.client.on_disconnect(self.client, None, None, SimpleNamespace(is_failure=True), None)
+        self.assertTrue(lcd.poll_refresh(2, None))
+        self.assertEqual(lcd.current_screen, 0)
+        self.assertTrue(lcd.poll_refresh(4, None))
+        self.assertEqual(lcd.current_screen, 1)
+
     def test_headless_mqtt_startup(self):
         """Report only the selected add-on when the LCD is off."""
         self.config["display"]["enabled"] = False
@@ -137,6 +160,7 @@ class ApplicationTests(SensorTestCase):
               patch.object(application, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
             app.initialise()
         display.assert_not_called()
+        self.assertIsNone(mqtt.call_args.kwargs["rotation"])
         self.scd.assert_called_once()
         self.pm.assert_not_called()
         report = mqtt.call_args.args[1]
@@ -526,7 +550,7 @@ class ApplicationTests(SensorTestCase):
         """A pending serial read leaves all other schedules independent."""
         self.app.sensors = self.manager(scd=True)
         self.app.sensors.read_particles = Mock(return_value=Future())
-        self.config["display"]["cycle_time"] = 5
+        self.app.display.rotation.command("interval", b"5")
         self.light.get_lux.side_effect = lambda **kwargs: self.now
         self.app.mqtt = Mock()
         reports, frames, turns = [], [], []
@@ -618,7 +642,7 @@ class ApplicationTests(SensorTestCase):
         self.app.sensors.inputs = Mock()
         self.app.sensors.read_inputs = lambda: sensors.EnviroData(
             proximity=1800 if 2 <= self.now < 8 else 0, acquired_at=self.now)
-        self.config["display"]["cycle_time"] = 5
+        self.app.display.rotation.command("interval", b"5")
         self.app.mqtt = Mock()
         turns = []
         self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))

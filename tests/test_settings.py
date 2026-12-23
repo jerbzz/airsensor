@@ -34,6 +34,11 @@ class SettingsTests(TestCase):
             self.assertIs(config[section]["enabled"], False)
         self.assertIs(config["display"]["enabled"], True)
 
+    def test_light_can_be_selected_independently(self):
+        """Custom lists may request light without the pressure screen."""
+        config = self.load("display: {screens: [light]}")
+        self.assertEqual(config["display"]["screens"], ["light"])
+
     def test_legacy_logging_switch_is_accepted(self):
         self.assertNotIn("logging", self.load("{}"))
         config = self.load("logging: {enabled: true}")

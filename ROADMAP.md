@@ -488,9 +488,21 @@ guides. The [example YAML](config/config.yaml.example) lists all settings.
   operation of the other sensors. Confirm CO₂ returns automatically and
   temperature and humidity resume after thermal settling.
 
+### Phase 7 — Display improvements
+
+- [x] Redesign all six screens and preview them locally with Pillow. Verify
+  the primary climate source, separate light screen, three PM columns,
+  gas readings in kΩ and six-value summary with partial readings.
+- [x] Implement the [LCD colour and trend design](docs/display.md). Verify
+  bounded histories, independent particle colours, matching CO₂ caption,
+  gas units in the header and the arrow-free summary locally.
+- [x] Add Home Assistant controls for automatic rotation and screen interval.
+  Test valid and invalid commands, gestures, disconnects and reconnects locally.
+  All 188 tests passed on Windows. Pylint scored 9.47/10 with Pi driver
+  imports unresolved. The six previews used Arial Bold in place of DejaVu Sans Bold.
+- [ ] Run the [display trial](docs/display.md) on the Pi and verify the LCD,
+  live discovery, command feedback and local operation during broker outages.
+
 ### Future features
 
-- **7 — Display improvements**
-  - Improve the appearance of the LCD screens.
-  - Let Home Assistant enable or pause automatic screen rotation and set the interval between screens. Test valid and invalid commands and continued local operation during broker outages.
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.
