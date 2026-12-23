@@ -1,0 +1,211 @@
+"""Publish Airsensor readings and Home Assistant MQTT discovery."""
+
+import json
+import logging
+from pathlib import Path
+from re import fullmatch
+from threading import Lock
+from time import monotonic
+from typing import TYPE_CHECKING, Any
+
+import paho.mqtt.client as mqtt
+
+if TYPE_CHECKING:
+    from airsensor.sensors import Readings
+
+logger = logging.getLogger(__name__)
+
+PI_SERIAL_PATHS = (
+    Path("/proc/device-tree/chosen/rpi-serial64"),
+    Path("/proc/device-tree/serial-number"),
+)
+
+
+def _hardware_identifier() -> str | None:
+    """Prefer the full Raspberry Pi board serial when firmware exposes it."""
+    for path in PI_SERIAL_PATHS:
+        try:
+            serial = path.read_bytes().rstrip(b"\0").lower()
+        except OSError:
+            continue
+        if fullmatch(rb"(?:[0-9a-f]{8}|[0-9a-f]{16})", serial) and int(serial, 16):
+            return f"airsensor_{serial.decode('ascii')}"
+    return None
+
+
+class MQTTSetupError(ValueError):
+    """MQTT cannot start without a per-device topic."""
+
+
+class MQTTManager:
+    """Manages MQTT publishing to Home Assistant"""
+
+    def __init__(self, settings: dict[str, Any], sensor_report, version: str = "unknown"):
+        self.version = version
+        self.sensor_report = sensor_report
+        self.discovery_prefix = settings["discovery_prefix"]
+        self.device_info = settings["device"]
+        discovery = settings["discovery"]
+        base_topic = settings["base_topic"]
+        identifier = self.device_info["identifier"]
+        if not identifier and (discovery or not base_topic):
+            identifier = _hardware_identifier()
+        if not base_topic and not identifier:
+            raise MQTTSetupError("Pi serial unavailable. Set mqtt.base_topic or mqtt.device.identifier.")
+        self.base_topic = base_topic or f"{identifier}/readings"
+        self.device_identifier = identifier if discovery else None
+        if discovery and not self.device_identifier:
+            logger.warning("MQTT discovery disabled: Pi serial unavailable. Set mqtt.device.identifier.")
+        self.availability_topic = f"{self.base_topic}/availability"
+        self._publish_lock = Lock()
+        self._connected_at = 0.0
+        # None until the connection callback finishes, then True until the first report.
+        self._first_report_pending: bool | None = None
+        self._connection_rejected = False
+
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        self.client.on_connect = self._on_connect
+        self.client.on_connect_fail = self._on_connect_fail
+        self.client.on_disconnect = self._on_disconnect
+        self.client.will_set(self.availability_topic, "offline", qos=1, retain=True)
+        if settings["username"]:
+            self.client.username_pw_set(settings["username"], settings["password"])
+
+        self.client.reconnect_delay_set(min_delay=1, max_delay=120)
+        logger.debug("Starting MQTT connection")
+        self.client.connect_async(settings["broker"], settings["port"])
+        self.client.loop_start()
+
+    def _on_connect(self, client, _userdata, _flags, reason_code, _properties):
+        """Restore discovery and keep the device offline until readings are sent."""
+        if reason_code.is_failure:
+            with self._publish_lock:
+                self._first_report_pending = None
+                self._connection_rejected = True
+            logger.error("MQTT connection rejected: %s", reason_code)
+            return
+
+        logger.info("Connected to MQTT broker")
+        with self._publish_lock:
+            self._connection_rejected = False
+            self._connected_at = monotonic()
+            client.publish(self.availability_topic, "offline", retain=True)
+            for topic in self.sensor_report.availability_topics:
+                client.publish(f"{self.base_topic}/{topic}", "offline", retain=True)
+            client.publish(f"{self.base_topic}/version", self.version, qos=1, retain=True)
+            if self.device_identifier:
+                self._send_discovery()
+            self._first_report_pending = True
+
+    @staticmethod
+    def _on_connect_fail(_client, _userdata):
+        logger.warning("MQTT broker unreachable, retrying")
+
+    def _on_disconnect(self, _client, _userdata, _flags, reason_code, _properties):
+        with self._publish_lock:
+            self._first_report_pending = None
+            rejected = self._connection_rejected
+            self._connection_rejected = False
+        # Paho closes the socket after a rejected CONNACK. The rejection already has the broker's reason.
+        if reason_code.is_failure and not rejected:
+            logger.warning("MQTT disconnected: %s, retrying", reason_code)
+
+    def _send_discovery(self):
+        """Publish one retained Home Assistant configuration for the device."""
+        identifier = self.device_identifier
+        device = {
+            "identifiers": [identifier],
+            "name": self.device_info["name"],
+            "manufacturer": self.device_info["manufacturer"],
+            "model": self.device_info["model"],
+            "sw_version": self.version,
+        }
+        online = {"topic": self.availability_topic}
+        components = {}
+        for sensor in self.sensor_report.measurements:
+            component = {
+                "platform": "sensor",
+                "name": sensor.name,
+                "unique_id": f"{identifier}-{sensor.key}",
+                "state_topic": f"{self.base_topic}/{sensor.key}",
+                "state_class": "measurement",
+                "unit_of_measurement": sensor.unit,
+            }
+            if sensor.device_class:
+                component["device_class"] = sensor.device_class
+            if sensor.display_precision is not None:
+                component["suggested_display_precision"] = sensor.display_precision
+            if sensor.icon:
+                component["icon"] = sensor.icon
+            if sensor.diagnostic:
+                component["entity_category"] = "diagnostic"
+            if sensor.availability:
+                component["availability"] = [online, {"topic": f"{self.base_topic}/{sensor.availability}"}]
+                component["availability_mode"] = "all"
+            components[sensor.key] = component
+
+        payload = {
+            "device": device,
+            "origin": {"name": "Airsensor", "sw_version": self.version},
+            "availability": [online],
+            "components": components,
+        }
+        topic = f"{self.discovery_prefix}/device/{identifier}/config"
+        self.client.publish(topic, json.dumps(payload), retain=True)
+        logger.debug("Sent device discovery to %s", topic)
+
+    def _publish_current(self, topic, payload, **options):
+        """Queue a message for this connection only and stop the batch on failure."""
+        if self.client.publish(topic, payload, **options).rc != mqtt.MQTT_ERR_SUCCESS:
+            raise RuntimeError(f"Could not publish {topic}")
+
+    def publish_data(self, data: "Readings"):
+        """Send current state before announcing availability."""
+        with self._publish_lock:
+            if self._first_report_pending is None or not self.client.is_connected():
+                return
+
+            try:
+                pm = data.get("pms5003")
+                if pm is not None and (pm.acquired_at is None or pm.acquired_at < self._connected_at):
+                    # Omit the old frame just as we do during sleep. Leave local readings intact.
+                    logger.debug("Waiting for a PMS5003 frame from this MQTT connection")
+                    data = data.copy()
+                    del data["pms5003"]
+
+                values, availability = self.sensor_report.prepare(data)
+                count = 0
+                for sensor, value in values.items():
+                    topic = f"{self.base_topic}/{sensor.key}"
+                    if value is not None:
+                        self._publish_current(topic, value)
+                        count += 1
+                    elif sensor.availability is None or availability[sensor.availability]:
+                        # Numeric MQTT sensors interpret the literal "None" as unknown.
+                        self._publish_current(topic, "None")
+                for topic, ready in availability.items():
+                    self._publish_current(f"{self.base_topic}/{topic}", "online" if ready else "offline", retain=True)
+                logger.debug("Queued %d MQTT measurements", count)
+                if self._first_report_pending and count:
+                    # QoS 0 keeps a queued online announcement from replaying on a later connection.
+                    self._publish_current(self.availability_topic, "online", retain=True)
+                    self._first_report_pending = False
+                    logger.info("First MQTT report and online status queued")
+            except Exception as exc:
+                logger.error("Error publishing to MQTT: %s", exc)
+
+    def close(self):
+        """Wait briefly for the broker to acknowledge the retained offline status."""
+        try:
+            if self.client.is_connected():
+                for topic in self.sensor_report.availability_topics:
+                    self.client.publish(f"{self.base_topic}/{topic}", "offline", qos=1, retain=True)
+                status = self.client.publish(self.availability_topic, "offline", qos=1, retain=True)
+                status.wait_for_publish(timeout=2)
+                if not status.is_published():
+                    logger.warning("MQTT offline acknowledgement timed out")
+        except (RuntimeError, ValueError) as error:
+            logger.warning("Could not confirm MQTT shutdown: %s", error)
+        finally:
+            self.client.disconnect()
+            self.client.loop_stop()

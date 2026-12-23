@@ -1,15 +1,23 @@
 [Unit]
-Description=Pimoroni Enviro+ Air Quality Sensor Service
-After=network.target
+Description=Enviro+ Air Quality Sensor
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
-Type=simple
-WorkingDirectory=/opt/airsensor
-ExecStart=/opt/airsensor/.venv/airsensor/bin/python /opt/airsensor/src/main.py
+User=airsensor
+Group=airsensor
+SupplementaryGroups=gpio i2c spi dialout
+WorkingDirectory=/opt/airsensor-v2/current
+ExecStart=/opt/airsensor-v2/current/venv/bin/python -u -m airsensor --config /etc/airsensor/config.yaml
 Restart=on-failure
 RestartSec=10
-StandardOutput=journal
-StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target
