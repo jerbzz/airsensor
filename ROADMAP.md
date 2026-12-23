@@ -614,6 +614,21 @@ All 14 Pillow previews matched pixel for pixel across seven screens with
 full readings and partial readings under HOLD. Used Arial Bold in place of
 DejaVu Sans Bold. Physical LCD verification remains open.
 
+#### 7.5E — Application cleanup
+
+- [x] Share one condition for fast inputs and rotation controls. Verified
+  headless, empty, single and multiple screen setups. Named the three-worker
+  limit and verified the ten-second first report with a four-second interval.
+- [x] Keep the LCD cache local and use the pending PM update directly in
+  reports. Verified LCD, log and MQTT behaviour through sleep, an explicit
+  outage and recovery with a second fresh zero reading.
+- [x] Limit the signal handler to requesting shutdown. Invoked the SIGINT
+  and SIGTERM handlers during blocked reads and verified that real workers
+  finished before the simulated hardware closed.
+
+**Verified locally.** All 227 tests passed on Windows. Pylint scored 9.51/10.
+OS signal delivery and physical shutdown on the Pi remain unverified for this change.
+
 ### Future features
 
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.

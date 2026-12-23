@@ -85,7 +85,8 @@ class ApplicationTests(SensorTestCase):
         handlers = dict(call.args for call in register.call_args_list)
         for signum in (application.signal.SIGINT, application.signal.SIGTERM):
             self.app.stopping.clear()
-            handlers[signum](signum, None)
+            with self.assertNoLogs(application.logger, "INFO"):
+                handlers[signum](signum, None)
             self.assertTrue(self.app.stopping.is_set())
 
     def test_startup_announces_version_at_warning_level(self):
@@ -117,19 +118,24 @@ class ApplicationTests(SensorTestCase):
         )
         mqtt.assert_not_called()
 
-    def test_no_fast_polling_without_screen_rotation(self):
-        """Headless and single-screen installations still sample light with the board."""
-        for enabled, screens in ((False, ["co2", "baro"]), (True, ["baro"]), (True, [])):
+    def test_rotation_controls_and_fast_inputs_share_one_condition(self):
+        """Only an enabled display with multiple configured screens needs both."""
+        self.config["mqtt"]["enabled"] = True
+        cases = ((False, ["temp", "light"], False), (True, [], False),
+                 (True, ["baro"], False), (True, ["temp", "light"], True))
+        for enabled, screens, rotating in cases:
             with (self.subTest(enabled=enabled, screens=screens),
                   patch.object(application, "DisplayManager") as display,
+                  patch.object(application, "MQTTManager") as mqtt,
                   patch.object(application, "software_version", return_value="test"),
                   redirect_stdout(StringIO())):
                 self.config["display"].update(enabled=enabled, screens=screens)
                 app = application.Airsensor(self.config)
                 app.initialise()
                 self.assertEqual(display.called, enabled)
-                self.assertIsNone(app.sensors.inputs)
-                self.assertEqual(app.sensors.read_environment()["enviro"].lux, 18)
+                self.assertEqual(app.sensors.inputs is not None, rotating)
+                self.assertIs(mqtt.call_args.kwargs["rotation"], display.return_value.rotation if rotating else None)
+                self.assertEqual(app.sensors.read_environment()["enviro"].lux, None if rotating else 18)
                 app.stop()
 
     def test_disabled_shutdown_removes_button_and_rejects_commands(self):
@@ -451,6 +457,39 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(data["enviro"].lux, 0)
         self.assertEqual(published["lux"], 0)
 
+    def test_first_report_waits_ten_seconds_from_start(self):
+        """The initial settling delay is independent of the configured cadence."""
+        self.app.sensors = self.manager()
+        self.app.update_interval = 4
+        self.app.mqtt = Mock()
+        reports = []
+        self.app.mqtt.publish_data.side_effect = lambda data: reports.append(self.now)
+        self.run_at([100, 101, 104, 109.9, 110, 111, 113.9, 114])
+        self.assertEqual(reports, [110, 114])
+
+    def test_pm_sleep_outage_and_fresh_zero_across_outputs(self):
+        """Keep cached zeros on the LCD, publishing each new frame or fault once."""
+        self.app.sensors = self.manager(pm=True)
+        first = sensors.PMS5003Data(pm25=0, acquired_at=0)
+        recovered = sensors.PMS5003Data(pm25=0, acquired_at=80)
+        self.app.sensors.read_particles = Mock(side_effect=[
+            {"pms5003": first}, {}, {"pms5003": None}, {}, {"pms5003": recovered}, {},
+        ])
+        frames = {}
+
+        def capture_frame(data):
+            frames[self.now] = data["pms5003"]
+
+        self.app.display.update.side_effect = capture_frame
+        with self.assertLogs(application.logger, "INFO") as logs:
+            self.run_at(range(111))
+        self.assertEqual([frames[t] for t in (10, 30, 50, 70, 90, 110)],
+                         [first, first, None, None, recovered, recovered])
+        self.assertEqual(sum("PMS5003:" in line for line in logs.output), 2)
+        messages = [c.args[1] for c in self.client.publish.call_args_list
+                    if c.args[0].endswith(("/pm25", "/pms5003/availability"))]
+        self.assertEqual(messages, [0, "online", "offline", 0, "online"])
+
     def test_sleeping_particles_stay_on_display_only(self):
         """Publish a fresh zero once per wake, even if the value never changes."""
         self.config["pms5003"]["enabled"] = True
@@ -752,6 +791,39 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(self.bme.update_sensor.call_count, 32)
         self.assertEqual(self.gas.get_voltage.call_count, 32 * 3)
         self.assertEqual(self.scd.return_value.measure.call_count, 32)
+
+    def test_signal_waits_for_active_read_before_closing_hardware(self):
+        """Exercise real workers with the handler invoked during a blocked read."""
+        for signum in (application.signal.SIGINT, application.signal.SIGTERM):
+            with self.subTest(signum=signum):
+                self._check_shutdown_order(signum)
+
+    def _check_shutdown_order(self, signum):
+        app = application.Airsensor(self.config)
+        app.sensors = Mock(inputs=None, pms5003=None)
+        started, release = Event(), Event()
+        order = []
+
+        def read():
+            started.set()
+            release.wait()
+            order.append("read finished")
+            return {}
+
+        app.sensors.read_environment = read
+        app.sensors.close.side_effect = lambda: order.append("closed")
+        with ThreadPoolExecutor(max_workers=1) as runner:
+            running = runner.submit(app.run)
+            try:
+                self.assertTrue(started.wait(timeout=3))
+                app.handle_signal(signum, None)
+                self.assertTrue(app.stopping.is_set())
+                app.sensors.close.assert_not_called()
+            finally:
+                app.stopping.set()
+                release.set()
+            running.result()
+        self.assertEqual(order, ["read finished", "closed"])
 
     def test_shutdown_during_warmup_leaves_outputs_alone(self):
         """Stop the real workers before the first report."""

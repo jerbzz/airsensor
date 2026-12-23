@@ -64,6 +64,8 @@ class Airsensor:
 
     INPUT_INTERVAL = 0.1
     ENVIRONMENT_INTERVAL = 1.0
+    FIRST_REPORT_DELAY = 10
+    SAMPLING_WORKERS = 3  # One per group so two slow reads cannot block fast inputs.
     PM_READ_WARNING_SECONDS = 10
 
     def __init__(self, config: dict):
@@ -78,9 +80,8 @@ class Airsensor:
 
         self.update_interval = config["general"]["update_interval"]
 
-    def handle_signal(self, signum, _frame):
-        """Handle shutdown signals"""
-        logger.info("Received signal %s, shutting down...", signum)
+    def handle_signal(self, _signum, _frame):
+        """Request shutdown. The main loop handles logging and cleanup."""
         self.stopping.set()
 
     def initialise(self):
@@ -90,6 +91,7 @@ class Airsensor:
 
         try:
             display_settings = self.config["display"]
+            multiple_screens = display_settings["enabled"] and len(display_settings["screens"]) > 1
             scd41 = self.config["scd41"]
             pms5003 = self.config["pms5003"]
             if display_settings["enabled"]:
@@ -100,14 +102,14 @@ class Airsensor:
                 bme280=self.config["bme280"],
                 scd41=scd41,
                 pms5003=pms5003,
-                fast_inputs=display_settings["enabled"] and len(display_settings["screens"]) > 1,
+                fast_inputs=multiple_screens,
             )
 
             mqtt = self.config["mqtt"]
             if mqtt["enabled"]:
                 report = SensorReport(scd41_enabled=scd41["enabled"], pms5003_enabled=pms5003["enabled"])
                 try:
-                    rotation = self.display.rotation if self.display and len(display_settings["screens"]) > 1 else None
+                    rotation = self.display.rotation if multiple_screens else None
                     self.mqtt = MQTTManager(mqtt, report, version, rotation=rotation,
                                             shutdown_request=self.shutdown_request)
                 except MQTTSetupError as error:
@@ -123,8 +125,7 @@ class Airsensor:
         """Finish any active read before closing the hardware."""
         logger.info("Reporting every %ss", self.update_interval)
         try:
-            # One worker per sampling group keeps fast inputs responsive during two slow reads.
-            with ThreadPoolExecutor(max_workers=3) as executor:
+            with ThreadPoolExecutor(max_workers=self.SAMPLING_WORKERS) as executor:
                 self._run_loop(executor)
         except KeyboardInterrupt:
             logger.info("Keyboard interrupt received")
@@ -149,11 +150,11 @@ class Airsensor:
         latest: Readings = {}
         latest_inputs = None
         latest_pm = None
-        pm_pending = False
+        pending_pm: Readings = {}
         display_ready = False
         if self.display:
             self.display.start_refresh(time.monotonic())
-        next_report = time.monotonic() + 10  # Let the sensors settle before the first publication.
+        next_report = time.monotonic() + self.FIRST_REPORT_DELAY
         while not self.stopping.is_set():
             if self.shutdown_request.is_set() and self._power_off():
                 return
@@ -165,9 +166,10 @@ class Airsensor:
                 latest_inputs = new_inputs
             if sample is not None:
                 latest = sample
-            if pm is not None and "pms5003" in pm:
+            # Sleep returns {}. An explicit None clears the LCD and reports an outage once.
+            if pm:
                 latest_pm = pm["pms5003"]
-                pm_pending = True
+                pending_pm = pm
 
             current = current_readings(latest, latest_inputs, now)
             # Leave the startup screen on the first result or at the first report deadline.
@@ -178,11 +180,9 @@ class Airsensor:
                 self.display.update(current | {"pms5003": latest_pm})
 
             if now >= next_report:
-                if pm_pending:
-                    current["pms5003"] = latest_pm
-                self._publish(current)
+                self._publish(current | pending_pm)
+                pending_pm = {}
                 next_report = next_deadline(next_report, self.update_interval, now)
-                pm_pending = False
 
             self.stopping.wait(self.INPUT_INTERVAL)
 
