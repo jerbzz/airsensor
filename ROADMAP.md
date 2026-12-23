@@ -505,8 +505,11 @@ guides. The [example YAML](config/config.yaml.example) lists all settings.
   Automatic rotation was on and the interval was 10 seconds.
 - [x] Add the Display screen selector and hold behaviour locally. All 191
   tests passed and Pylint scored 9.48/10 on Windows.
+- [x] Simplify rotation to Automatic or a selected screen. Verify the MQTT
+  switch removal sequence and retained 15-component discovery payload locally
+  with both optional sensors. All 192 tests passed and Pylint scored 9.48/10.
 - [ ] Verify the updated [display trial](docs/display.md) on the Pi, including
-  selector discovery, hold and release, command feedback and broker outages.
+  switch removal, selector discovery, hold and release, and broker outages.
 
 ### Future features
 

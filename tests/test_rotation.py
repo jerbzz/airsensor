@@ -29,14 +29,13 @@ class RotationTests(unittest.TestCase):
         self.client.on_message(self.client, None, message)
 
     def test_discovery_and_initial_state(self):
-        """All three controls share the existing device and have feedback topics."""
+        """Both controls share the existing device and have feedback topics."""
         messages = published_messages(self.client)
         components = json.loads(messages["homeassistant/device/test/config"])["components"]
-        self.assertEqual(len(components), 16)
+        self.assertEqual(len(components), 15)
         self.assertEqual(components["display_screen"]["options"],
-                         ["Automatic", "Paused", "CO₂", "Climate", "Light"])
-        for key, platform, value in (("rotation", "switch", "ON"), ("interval", "number", 10),
-                                     ("screen", "select", "Automatic")):
+                         ["Automatic", "CO₂", "Climate", "Light"])
+        for key, platform, value in (("interval", "number", 10), ("screen", "select", "Automatic")):
             topic = f"{BASE_TOPIC}/display/{key}"
             entry = components[f"display_{key}"]
             self.assertEqual(entry["platform"], platform)
@@ -45,52 +44,54 @@ class RotationTests(unittest.TestCase):
             self.client.subscribe.assert_any_call(topic + "/set")
             self.assertEqual(messages[f"display/{key}"], value)
 
+    def test_remove_only_the_legacy_switch(self):
+        """Remove the switch explicitly before retaining the two-control payload."""
+        topic = "homeassistant/device/test/config"
+        updates = [call for call in self.client.publish.call_args_list if call.args[0] == topic]
+        migration, current = updates
+        before = json.loads(migration.args[1])
+        after = json.loads(current.args[1])
+        self.assertEqual(before["components"].pop("display_rotation"), {"platform": "switch"})
+        self.assertEqual(before, after)
+        self.assertTrue(current.kwargs["retain"])
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/display/rotation", "", retain=True)
+        self.assertEqual(self.client.subscribe.call_count, 2)
+
     def test_reconnect_republishes_runtime_state(self):
-        """A reconnect preserves the last accepted controls."""
-        self.send("rotation", b"OFF")
+        """A reconnect preserves the selected screen and interval."""
+        self.send("screen", b"Climate")
         for value in (b"1", b"3600", b"7.0"):
             self.send("interval", value)
-            self.assertEqual(self.control.state, Rotation(False, int(float(value))))
+            self.assertEqual(self.control.state, Rotation(int(float(value)), "temp"))
         self.client.publish.reset_mock()
         self.client.on_disconnect(self.client, None, None, SimpleNamespace(is_failure=True), None)
-        self.assertEqual(self.control.state, Rotation(False, 7))
         connect_client(self.client)
-        self.assertEqual(self.client.subscribe.call_count, 6)
-        self.client.publish.assert_any_call(f"{BASE_TOPIC}/display/rotation", "OFF", retain=True)
+        self.assertEqual(self.client.subscribe.call_count, 4)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/display/screen", "Climate", retain=True)
         self.client.publish.assert_any_call(f"{BASE_TOPIC}/display/interval", 7, retain=True)
-        self.send("rotation", b"ON")
-        self.assertTrue(self.control.state.automatic)
 
-    def test_select_holds_and_resynchronises_the_switch(self):
-        """Reconnect and interval changes preserve the selection."""
+    def test_only_automatic_releases_a_selection(self):
+        """Superseded commands must not release a hold."""
         self.send("screen", "CO₂".encode())
-        self.assertEqual(self.control.state, Rotation(False, 10, "co2"))
-        self.assertEqual(published_messages(self.client)["display/rotation"], "OFF")
-        self.send("screen", b"Climate")
-        self.send("interval", b"5")
-        self.send("rotation", b"OFF")
-        self.client.publish.reset_mock()
-        connect_client(self.client)
-        self.assertEqual(published_messages(self.client)["display/screen"], "Climate")
-        self.assertEqual(self.control.state, Rotation(False, 5, "temp"))
+        self.assertEqual(self.control.state, Rotation(10, "co2"))
         self.send("rotation", b"ON")
-        self.assertEqual(published_messages(self.client)["display/screen"], "Automatic")
-        self.assertEqual(self.control.state, Rotation(True, 5))
         self.send("screen", b"Paused")
-        self.assertEqual(self.control.state, Rotation(False, 5))
+        self.assertEqual(self.control.state, Rotation(10, "co2"))
         self.send("screen", b"Automatic")
-        self.assertEqual(published_messages(self.client)["display/rotation"], "ON")
+        self.assertEqual(self.control.state, Rotation(10))
+        self.assertEqual(published_messages(self.client)["display/screen"], "Automatic")
 
     def test_ignore_bad_payloads_unknown_topics_and_replays(self):
         """Only valid live commands may affect rotation."""
         self.client.publish.reset_mock()
         for payload in (b"", b"0", b"-1", b"3.5", b"3601", b"nan", b"1e2", b"9"*5000, b"\xff"):
             self.send("interval", payload)
-        self.send("rotation", b"off")
+        self.send("rotation", b"OFF")
+        self.send("screen", b"Paused")
         self.send("rotation", b"OFF", retain=True)
         self.send("screen", b"Gas")
         self.send("screen", b"\xff")
         self.send("screen", b"Climate", retain=True)
         self.send("other", b"OFF")
-        self.assertEqual(self.control.state, Rotation(True, 10))
+        self.assertEqual(self.control.state, Rotation(10))
         self.client.publish.assert_not_called()

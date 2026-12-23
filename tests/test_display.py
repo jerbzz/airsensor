@@ -103,7 +103,7 @@ class DisplayTests(unittest.TestCase):
     def test_selected_screen_survives_gestures_and_missing_data(self):
         """A pin overrides a proximity hold and keeps its place through an outage."""
         lcd = self.display
-        self.assertEqual(lcd.rotation.options, ["Automatic", "Paused", "Pressure"])
+        self.assertEqual(lcd.rotation.options, ["Automatic", "Pressure"])
         lcd.poll_refresh(0, SimpleNamespace(proximity=1800))
         self.assertTrue(lcd.rotation.command("screen", b"Pressure"))
         self.assertTrue(lcd.poll_refresh(0.2, SimpleNamespace(proximity=0)))
@@ -116,7 +116,7 @@ class DisplayTests(unittest.TestCase):
         lcd.update({"enviro": EnviroData(pressure=1000)})
         lcd._render_baro.assert_called_once()
         self.assertEqual(lcd.current_screen, 2)
-        lcd.rotation.command("rotation", b"ON")
+        lcd.rotation.command("screen", b"Automatic")
         lcd.poll_refresh(14, None)
         lcd.poll_refresh(23, None)
         self.assertEqual(lcd.current_screen, 2)
@@ -127,7 +127,7 @@ class DisplayTests(unittest.TestCase):
         """Offer enabled hardware and the light screen after legacy mapping."""
         with patch.object(self.lcd.DisplayManager, "_initialise"):
             lcd = self.lcd.DisplayManager(self.config, scd41_enabled=True, pms5003_enabled=True)
-        self.assertEqual(lcd.rotation.options, ["Automatic", "Paused", "CO₂", "Climate",
+        self.assertEqual(lcd.rotation.options, ["Automatic", "CO₂", "Climate",
                                                 "Particulates", "Gas", "Light", "Summary"])
 
     def test_partial_pm_uses_three_columns(self):
@@ -200,23 +200,20 @@ class DisplayTests(unittest.TestCase):
         self.assertTrue(self.display.poll_refresh(22, None))
         self.assertEqual(self.display.current_screen, 1)
 
-    def test_pause_keeps_refresh_and_manual_navigation(self):
-        """Resume with a full interval even after a long pause."""
-        self.display.rotation.command("rotation", b"OFF")
+    def test_interval_change_keeps_selection_until_automatic(self):
+        """Keep the chosen screen refreshing and resume with a full new interval."""
+        self.display.rotation.command("screen", b"Pressure")
         self.display.poll_refresh(0, None)
-        self.assertTrue(self.display.poll_refresh(11, None))
-        self.assertEqual(self.display.current_screen, 0)
-        self.display.poll_refresh(12, SimpleNamespace(proximity=1800))
-        self.assertTrue(self.display.poll_refresh(12.1, SimpleNamespace(proximity=0)))
-        self.display.poll_refresh(32, None)
-        self.assertEqual(self.display.current_screen, 1)
         self.display.rotation.command("interval", b"4.0")
-        self.display.rotation.command("rotation", b"ON")
+        self.assertTrue(self.display.poll_refresh(11, None))
+        self.assertTrue(self.display.poll_refresh(12, None))
+        self.assertEqual(self.display.current_screen, 2)
+        self.display.rotation.command("screen", b"Automatic")
         self.display.poll_refresh(33, None)
         self.display.poll_refresh(36.9, None)
-        self.assertEqual(self.display.current_screen, 1)
-        self.display.poll_refresh(37, None)
         self.assertEqual(self.display.current_screen, 2)
+        self.display.poll_refresh(37, None)
+        self.assertEqual(self.display.current_screen, 0)
         self.assertEqual(self.display.config["cycle_time"], 10)
 
     def test_withdrawal_redraws_between_refreshes_and_restarts_rotation(self):

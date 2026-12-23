@@ -172,16 +172,16 @@ class DisplayManager:
                 self._next_refresh = now
             self._rotation = state
             self._next_screen = now + state.seconds
-            if state.held_screen is not None:
-                self.current_screen = self.screens.index(state.held_screen)
+            if state.selected_screen is not None:
+                self.current_screen = self.screens.index(state.selected_screen)
                 self.hand_near = False
 
-        # No new sample leaves a hold intact. A failed sample releases it.
-        withdrawn = state.held_screen is None and controls is not None and self.hand_withdrawn(controls.proximity)
-        if withdrawn or (state.automatic and not self.hand_near and now >= self._next_screen):
-            self.next_screen()
-            self._next_screen = now + state.seconds
-            self._next_refresh = now
+        if state.selected_screen is None:
+            withdrawn = controls is not None and self.hand_withdrawn(controls.proximity)
+            if withdrawn or (not self.hand_near and now >= self._next_screen):
+                self.next_screen()
+                self._next_screen = now + state.seconds
+                self._next_refresh = now
 
         if now < self._next_refresh:
             return False
@@ -197,7 +197,7 @@ class DisplayManager:
             name = self.screens[self.current_screen]
             if self._is_screen_available(name, data):
                 return name
-            if self.hand_near or self._rotation.held_screen is not None:
+            if self.hand_near or self._rotation.selected_screen is not None:
                 break
             self.next_screen()
         return None
@@ -211,8 +211,8 @@ class DisplayManager:
         screen_name = self._select_screen(data)
         self.clear()
         if screen_name is None:
-            if self._rotation.held_screen is not None:
-                self._title(SCREEN_NAMES[self._rotation.held_screen])
+            if self._rotation.selected_screen is not None:
+                self._title(SCREEN_NAMES[self._rotation.selected_screen])
             self.draw.text((10, 30), "No data", font=self.fonts["small"], fill=LIGHT_GREY)
         elif screen_name == "co2":
             self._render_co2(data)
@@ -295,9 +295,8 @@ class DisplayManager:
         """Use the same heading, hold indicator and position strip on each screen."""
         self.draw.rectangle((0, 0, WIDTH - 1, 17), PANEL)
         self.draw.text((5, 1), title, font=self.fonts["small"], fill=MINT)
-        if self.hand_near or not self._rotation.automatic:
-            label = "HOLD" if self.hand_near or self._rotation.held_screen is not None else "PAUSE"
-            self._right(label, 1, WHITE)
+        if self.hand_near or self._rotation.selected_screen is not None:
+            self._right("HOLD", 1, WHITE)
         count = len(self.screens)
         if 1 < count <= WIDTH // 3:
             for i in range(count):

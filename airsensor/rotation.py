@@ -14,16 +14,15 @@ SCREEN_NAMES = {
 class Rotation:
     """An immutable snapshot for one display tick."""
 
-    automatic: bool
     seconds: float
-    held_screen: str | None = None
+    selected_screen: str | None = None
 
     @property
     def selection(self):
         """Describe the selected mode, independent of the current automatic frame."""
-        if self.held_screen is not None:
-            return SCREEN_NAMES[self.held_screen]
-        return "Automatic" if self.automatic else "Paused"
+        if self.selected_screen is not None:
+            return SCREEN_NAMES[self.selected_screen]
+        return "Automatic"
 
 
 class RotationControl:
@@ -31,9 +30,9 @@ class RotationControl:
 
     def __init__(self, seconds: float, screens):
         self._lock = Lock()
-        self._state = Rotation(True, seconds)
+        self._state = Rotation(seconds)
         self._screens = {SCREEN_NAMES[key]: key for key in screens}
-        self.options = ["Automatic", "Paused", *self._screens]
+        self.options = ["Automatic", *self._screens]
 
     @property
     def state(self):
@@ -48,12 +47,7 @@ class RotationControl:
                 selection = payload.decode("utf-8", errors="replace")
                 if selection not in self.options:
                     return False
-                self._state = Rotation(selection == "Automatic", self._state.seconds, self._screens.get(selection))
-            elif key == "rotation" and payload in (b"ON", b"OFF"):
-                if payload == b"ON":
-                    self._state = Rotation(True, self._state.seconds)
-                else:
-                    self._state = replace(self._state, automatic=False)
+                self._state = replace(self._state, selected_screen=self._screens.get(selection))
             elif key == "interval" and fullmatch(rb"[1-9][0-9]{0,3}(?:\.0{1,6})?", payload):
                 seconds = int(payload.split(b".")[0])
                 if seconds > 3600:

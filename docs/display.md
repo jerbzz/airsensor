@@ -1,8 +1,10 @@
 # Phase 7 display trial
 
-Each screen shows its position along the bottom. HOLD means a hand is near.
-PAUSE means automatic rotation is off. Withdrawal still advances one screen.
-A screen with no usable readings is skipped unless held by proximity.
+Each screen shows its position along the bottom. In Automatic mode,
+approaching the sensor holds the screen and withdrawing advances it.
+Selecting a specific screen holds it until you choose Automatic again.
+The LCD shows HOLD in either case. Automatic rotation skips screens
+without usable readings.
 
 The standard rotation shows CO₂, Climate, particulate matter, gas resistance,
 light and a summary. Climate uses the same primary temperature and humidity
@@ -48,25 +50,26 @@ includes pressure and the old `baro` slot shows light. A custom list without
 `temp` keeps `baro` as pressure alone. To specify both separately, include
 `light` and `baro` explicitly. No settings file is rewritten.
 
-With MQTT discovery and multiple configured screens, the existing device
-gains three configuration entities. [Automatic rotation](https://www.home-assistant.io/integrations/switch.mqtt/)
-accepts ON or OFF. [Screen interval](https://www.home-assistant.io/integrations/number.mqtt/)
-accepts whole seconds from 1 to 3600. A change starts a full interval.
-Existing YAML intervals remain unchanged, including fractional values.
-A service restart restores automatic rotation and the YAML interval.
-A broker outage preserves the current choices and local operation.
+With MQTT discovery and multiple configured screens, the device exposes
+two configuration entities.
 
-[Display screen](https://www.home-assistant.io/integrations/select.mqtt/)
-shows the selected mode. Pick a named screen to turn automatic rotation
-off and hold that screen. HOLD stays on the LCD and hand gestures cannot
-advance it. If its readings disappear, the LCD shows the screen name and
-“No data” until they return. The options follow the configured order and
-omit disabled add-ons.
+- [Display screen](https://www.home-assistant.io/integrations/select.mqtt/)
+  lists **Automatic** followed by the configured screens in order, omitting
+  disabled add-ons. Selecting a screen keeps readings live and ignores gestures.
+  If readings disappear, the LCD shows the screen name and “No data” until
+  they return. Choose **Automatic** to release the hold and start a full interval.
+- [Screen interval](https://www.home-assistant.io/integrations/number.mqtt/)
+  accepts whole seconds from 1 to 3600. Changing it during a hold takes
+  effect when rotation resumes. Existing YAML intervals remain unchanged.
 
-Choose **Automatic** or turn the rotation switch on to release the hold and
-start a full interval. Choose **Paused** to release the hold while keeping
-timed rotation off and allowing gestures. Switching rotation off during
-automatic rotation also selects **Paused**.
+A service restart restores Automatic and the YAML interval. A broker outage
+preserves current choices and local operation.
+
+When upgrading an earlier trial, keep Home Assistant connected during startup.
+Airsensor sends a [device discovery update](https://www.home-assistant.io/integrations/mqtt/#device-discovery-payload)
+to remove the old Automatic rotation switch, then retains the configuration
+with just the selector and interval controls. Replace any automation that used
+the switch with a screen selection. The former Paused mode has no equivalent.
 
 The following topics are relative to the existing base topic. With discovery
 off the same topics work manually. Only trusted publishers should have
@@ -74,7 +77,6 @@ permission to write command topics.
 
 | Command (send without retain) | Retained feedback |
 | --- | --- |
-| `display/rotation/set` | `display/rotation` |
 | `display/interval/set` | `display/interval` |
 | `display/screen/set` | `display/screen` |
 
@@ -112,12 +114,11 @@ already has a different working directory or the trial paths exist.
 )
 ```
 
-Check LCD alignment and all original entities after settling. Set a five-second
-interval, pause for at least ten seconds, check live readings and advance by
-hand. Select Climate, verify HOLD and check that withdrawal leaves it visible.
-Resume and time a full interval. Verify all three controls reflect state.
-Check the journal for subscription or discovery problems. Broker access rules
-may need to allow all three subscriptions.
+Check the LCD and original entities after settling. In Automatic mode set a
+five-second interval and check that hand withdrawal advances the screen.
+Select Climate, verify HOLD and check that withdrawal leaves it visible.
+Select Automatic and time a full interval. Confirm that the old switch is
+gone. If it remains, restart Airsensor with Home Assistant connected.
 
 ## Return to the release
 
