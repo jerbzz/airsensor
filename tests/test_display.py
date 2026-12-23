@@ -38,6 +38,50 @@ class DisplayTests(unittest.TestCase):
                 self.assertEqual(driver.call_args.kwargs["rotation"], rotation)
                 driver.return_value.set_backlight.assert_called_once_with(backlight)
 
+    def test_empty_rotation_stays_dark_until_shutdown(self):
+        """No startup text or refresh, but keep the power-off message available."""
+        with patch.object(self.lcd, "ST7735") as driver, patch.object(self.lcd, "ImageDraw"):
+            lcd = self.lcd.DisplayManager(self.config | {"screens": [], "brightness": 0.5})
+        panel = driver.return_value
+        panel.set_backlight.assert_called_once_with(0)
+        lcd.draw.text.assert_not_called()
+        self.assertFalse(lcd.poll_refresh(10, None))
+        lcd.update({})
+        panel.display.assert_called_once_with(lcd.img)
+
+        lcd.draw.textlength.return_value = 80
+        lcd.show_shutdown()
+        self.assertEqual(lcd.draw.text.call_args.args[1], "Shutting down…")
+        panel.set_backlight.assert_called_with(127)
+
+    def test_failed_startup_switches_off_backlight(self):
+        """A partially constructed display cannot rely on application cleanup."""
+        failure = OSError("Startup redraw failed")
+        with patch.object(self.lcd, "ST7735") as driver, self.assertLogs(self.lcd.logger, "ERROR"):
+            panel = driver.return_value
+            panel.display.side_effect = failure
+            with self.assertRaises(OSError) as caught:
+                self.lcd.DisplayManager(self.config)
+        self.assertIs(caught.exception, failure)
+        panel.set_backlight.assert_called_with(0)
+
+    def test_failed_final_redraw_preserves_first_error(self):
+        """Attempt backlight shutdown even if both hardware operations fail."""
+        failure = OSError("Final redraw failed")
+        self.display.disp.display.side_effect = failure
+        self.display.disp.set_backlight.side_effect = OSError("Backlight failed")
+        with self.assertLogs(self.lcd.logger, "WARNING") as logs, self.assertRaises(OSError) as caught:
+            self.display.close()
+        self.assertIs(caught.exception, failure)
+        self.assertIn("Backlight failed", logs.output[0])
+        self.display.disp.set_backlight.assert_called_once_with(0)
+
+    def test_backlight_failure_alone_reaches_caller(self):
+        """Normal shutdown must still report a failed backlight switch."""
+        self.display.disp.set_backlight.side_effect = OSError("Backlight failed")
+        with self.assertRaisesRegex(OSError, "Backlight failed"):
+            self.display.close()
+
     def test_shutdown_replaces_the_current_frame(self):
         self.display.show_shutdown()
         self.display.draw.rectangle.assert_called_once()

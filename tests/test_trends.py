@@ -21,6 +21,22 @@ class TrendTests(unittest.TestCase):
                 trend.record(30, 10 + change, 30)
                 self.assertEqual(trend.arrow(), arrow)
 
+    def test_temperature_arrow_boundaries(self):
+        """Decimal subtraction can fall just short of either arrow threshold."""
+        cases = (
+            (20, 20.1999, "→"), (20, 20.2, "↗"),
+            (20, 19.8001, "→"), (20, 19.8, "↘"),
+            (20.1, 20.6999, "↗"), (20.1, 20.7, "↑"),
+            (20.9, 20.3001, "↘"), (20.9, 20.3, "↓"),
+        )
+        for start, end, expected in cases:
+            with self.subTest(start=start, end=end):
+                trend = DisplayTrends("enviro").channels["temperature"]
+                trend.record(0, start, 0)
+                trend.record(225, start, 225)
+                trend.record(450, end, 450)
+                self.assertEqual(trend.arrow(), expected)
+
     def test_bounded_sparkline_and_gaps(self):
         """Long runs stay bounded. Bad readings break the line."""
         trend = Trend(60, 2)

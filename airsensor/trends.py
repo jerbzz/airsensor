@@ -1,7 +1,7 @@
 """Small, independent histories for the LCD. Times are monotonic seconds."""
 
 from collections import deque
-from math import isfinite
+from math import isclose, isfinite
 from statistics import mean
 
 
@@ -35,9 +35,11 @@ class Trend:
         start = mean(values[:count])
         change = mean(values[-count:]) - start
         threshold = max(self.minimum, abs(start) * self.fraction)
-        if abs(change) < threshold:
+        # Decimal readings such as 20.2 - 20.0 can fall just short of a boundary.
+        magnitude = abs(change)
+        if magnitude < threshold and not isclose(magnitude, threshold):
             return "→"
-        if abs(change) >= 3 * threshold:
+        if magnitude >= 3 * threshold or isclose(magnitude, 3 * threshold):
             return "↑" if change > 0 else "↓"
         return "↗" if change > 0 else "↘"
 

@@ -116,22 +116,34 @@ class DisplayManager:
 
             self.disp.begin()
 
-            brightness = self.config["brightness"]
+            brightness = self.config["brightness"] if self.screens else 0
             self.disp.set_backlight(int(brightness * 255))
 
             self.img = Image.new('RGB', (WIDTH, HEIGHT), color=BLACK)
             self.draw = ImageDraw.Draw(self.img)
 
             self._load_fonts()
-            self._show_startup()
+            if self.screens:
+                self._show_startup()
+            else:
+                self.disp.display(self.img)
 
             logger.info("ST7735 display initialised with screens %s", ", ".join(self.screens) or "disabled")
             if len(self.screens) > 1:
                 logger.debug("Rotating LCD every %ss", self.config["cycle_time"])
 
         except Exception as e:
+            self._backlight_off_after_error()
             logger.error("Failed to initialise display: %s", e)
             raise
+
+    def _backlight_off_after_error(self):
+        """Keep a second hardware failure from masking the original error."""
+        if self.disp is not None:
+            try:
+                self.disp.set_backlight(0)
+            except Exception as exc:
+                logger.warning("Could not switch off display backlight: %s", exc)
 
     def _load_fonts(self):
         """Use one fallback font if either DejaVu face is unavailable."""
@@ -159,6 +171,8 @@ class DisplayManager:
         self.clear()
         self._centre("Shutting down…", WIDTH // 2, HEIGHT // 2, WHITE, "medium")
         self.disp.display(self.img)
+        if not self.screens:
+            self.disp.set_backlight(int(self.config["brightness"] * 255))
 
     def clear(self):
         """Clear the display"""
@@ -416,7 +430,11 @@ class DisplayManager:
     def close(self):
         """Clean shutdown"""
         if self.disp:
-            self.clear()
-            self.disp.display(self.img)
+            try:
+                self.clear()
+                self.disp.display(self.img)
+            except Exception:
+                self._backlight_off_after_error()
+                raise
             self.disp.set_backlight(0)
             logger.info("Display closed and backlight switched off.")

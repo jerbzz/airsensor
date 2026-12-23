@@ -565,6 +565,20 @@ and review the diff. Record Pi and broker checks separately after approval.
 Pylint scored 9.48/10 with Pi driver imports and Linux-specific checks
 unresolved on Windows.
 
+#### 7.5B — Display reliability
+
+- [x] Account for floating-point rounding at both trend thresholds. Verified
+  rising and falling temperatures at and just below 0.2 °C and 0.6 °C changes.
+- [x] Keep an empty rotation blank with the backlight off during startup and
+  refresh. Preserve the shutdown message at the configured brightness.
+- [x] Attempt backlight shutdown after partial startup or a failed final
+  redraw. Verified that a second failure is logged, the first error reaches
+  the caller and application cleanup still closes the other components.
+
+**Verified locally.** All 210 tests passed on Windows. Pylint scored 9.48/10.
+Pillow with its fallback font and a simulated LCD driver showed a black frame,
+the shutdown message and a final black frame. Physical LCD checks remain open.
+
 ### Future features
 
 - **8 (long-term, after the core v2 release)** - Add optional noise monitoring using the Enviro+ I2S microphone via ALSA and standalone audio libraries. Evaluate calibration, frequency weighting and CPU overhead; expose noise levels on the LCD and in Home Assistant without storing or transmitting recordings.
