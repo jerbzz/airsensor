@@ -5,6 +5,7 @@ import sys
 import time
 import signal
 import logging
+import subprocess
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from math import isfinite
@@ -73,6 +74,7 @@ class Airsensor:
     def __init__(self, config: dict):
         self.config = config
         self.stopping = Event()
+        self.shutdown_request = Event()
 
         # Components
         self.sensors: SensorManager | None = None
@@ -111,7 +113,8 @@ class Airsensor:
                 report = SensorReport(scd41_enabled=scd41["enabled"], pms5003_enabled=pms5003["enabled"])
                 try:
                     rotation = self.display.rotation if self.display and len(display_settings["screens"]) > 1 else None
-                    self.mqtt = MQTTManager(mqtt, report, version, rotation=rotation)
+                    self.mqtt = MQTTManager(mqtt, report, version, rotation=rotation,
+                                            shutdown_request=self.shutdown_request)
                 except MQTTSetupError as error:
                     logger.warning("MQTT disabled: %s", error)
 
@@ -154,6 +157,8 @@ class Airsensor:
             self.display.start_refresh(time.monotonic())
         next_report = time.monotonic() + 10  # Let the sensors settle before the first publication.
         while not self.stopping.is_set():
+            if self.shutdown_request.is_set() and self._power_off():
+                return
             now = time.monotonic()
             new_inputs = inputs.poll(executor, now) if inputs else None
             sample = readings.poll(executor, now)
@@ -182,6 +187,25 @@ class Airsensor:
                 pm_pending = False
 
             self.stopping.wait(self.INPUT_INTERVAL)
+
+    def _power_off(self) -> bool:
+        """Request an orderly shutdown on the main thread. Keep sensing if denied."""
+        logger.info("Received MQTT power-off request")
+        try:
+            subprocess.run(["/usr/bin/systemctl", "--no-ask-password", "poweroff"], check=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.error("Power-off failed: %s", error)
+            self.shutdown_request.clear()
+            return False
+
+        self.stopping.set()
+        if self.display:
+            try:
+                self.display.show_shutdown()
+                time.sleep(2)  # Keep the message visible before close() blanks the LCD.
+            except Exception:
+                logger.exception("Failed to display shutdown message")
+        return True
 
     def _publish(self, data: Readings):
         """Log and publish only at the configured reporting interval."""

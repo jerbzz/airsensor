@@ -2,6 +2,13 @@
 
 A standalone Raspberry Pi Zero 2 W monitor with a Pimoroni Enviro+, optional SCD41 and PMS5003, and native Home Assistant MQTT discovery.
 
+## Safe shutdown
+
+- [x] Implement MQTT shutdown by default with a YAML opt-out, restricted power-off permission and
+  the LCD shutdown message with simulated tests.
+- [ ] Verify broker permissions, discovery, power-off and the LCD on the Pi.
+  Check that rebooting and reconnecting do not repeat the command.
+
 ## Verified baseline
 
 - **Phase 1 complete.** Tag `v1.0.0` at `47b17e7` passed a cold boot on the Pi. All 13 Home Assistant entities reported. The installer preserves configuration in `/etc/airsensor/config.yaml`, builds a fresh virtual environment and runs systemd as `airsensor`.

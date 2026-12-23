@@ -1,0 +1,5 @@
+polkit.addRule(function(action, subject) {
+    if (subject.user == "airsensor" && action.id == "org.freedesktop.login1.power-off") {
+        return polkit.Result.YES;
+    }
+});

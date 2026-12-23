@@ -72,6 +72,31 @@ With multiple screens configured, **Display screen** holds a chosen screen
 or resumes automatic rotation. **Screen interval** sets the time between
 screens in seconds.
 
+### Safe shutdown (development version)
+
+**Safe shutdown** powers off the whole Pi. It is enabled by default whenever
+MQTT is enabled, including on upgrade. Before upgrading, restrict
+publishing to `<base_topic>/shutdown/set` to Home Assistant at the MQTT
+broker. Give Airsensor permission to subscribe. Use separate credentials
+and a unique base topic for each Pi. Anyone who can publish to this topic
+can shut down the Pi, even without access to Home Assistant.
+
+To disable it, set `allow_shutdown: false` in the existing `mqtt` section of
+`/etc/airsensor/config.yaml` and restart Airsensor. This stops the shutdown
+subscription and tells Home Assistant to remove the button when discovery
+is active. Other MQTT controls keep working. Turning discovery off alone
+does not disable shutdown commands.
+
+The installer grants the `airsensor` account permission for normal power-off
+through Polkit. The YAML option controls MQTT access to that permission.
+
+Find the button under **Configuration** on the Airsensor device. If you
+add it to a dashboard, enable confirmation on the card. Pressing the button
+sends a one-off command. The LCD shows **Shutting down…** for two seconds
+when the system accepts it. A blank LCD or offline status does **not**
+confirm the Pi has finished shutting down. Wait for the Pi to halt before
+disconnecting power. Power it back on locally to resume sensing.
+
 ## Troubleshooting
 
 ```bash

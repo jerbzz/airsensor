@@ -1,6 +1,8 @@
 """Check handover of partial measurements between application components."""
 
+import json
 import logging
+import subprocess
 import sys
 from concurrent.futures import Future
 from contextlib import ExitStack, redirect_stdout
@@ -127,6 +129,79 @@ class ApplicationTests(SensorTestCase):
                 self.assertIsNone(app.sensors.inputs)
                 self.assertEqual(app.sensors.read_environment()["enviro"].lux, 18)
                 app.stop()
+
+    def test_disabled_shutdown_removes_button_and_rejects_commands(self):
+        self.config["mqtt"].update(enabled=True, base_topic="test/pi", discovery=True, allow_shutdown=False)
+        self.config["mqtt"]["device"]["identifier"] = "test"
+        self.config["display"]["enabled"] = False
+        app = application.Airsensor(self.config)
+        with patch.object(application, "software_version", return_value="test"), redirect_stdout(StringIO()):
+            app.initialise()
+        self.addCleanup(app.stop)
+        connect_client(self.client)
+        self.client.subscribe.assert_not_called()
+        removal, current = [entry for entry in self.client.publish.call_args_list
+                            if entry.args[0] == "homeassistant/device/test/config"]
+        before = json.loads(removal.args[1])
+        self.assertEqual(before["components"].pop("shutdown"), {"platform": "button"})
+        self.assertEqual(before, json.loads(current.args[1]))
+        self.assertTrue(current.kwargs["retain"])
+        message = SimpleNamespace(topic="test/pi/shutdown/set", payload=b"SHUTDOWN", retain=False)
+        self.client.on_message(None, None, message)
+        self.assertFalse(app.shutdown_request.is_set())
+
+    def test_headless_shutdown_button_requires_live_exact_command(self):
+        """Use actual discovery and callbacks without a real broker or power-off."""
+        self.config["display"]["enabled"] = False
+        self.config["mqtt"].update(enabled=True, base_topic="test/pi", discovery=True)
+        self.config["mqtt"]["device"]["identifier"] = "test"
+        app = application.Airsensor(self.config)
+        with (patch.object(application, "software_version", return_value="test"), redirect_stdout(StringIO()),
+              patch.object(application.subprocess, "run") as power):
+            app.initialise()
+            self.addCleanup(app.stop)
+            connect_client(self.client)
+            topic = "test/pi/shutdown/set"
+            config = json.loads(published_messages(self.client)["homeassistant/device/test/config"])
+            button = config["components"]["shutdown"]
+            self.assertEqual(button["platform"], "button")
+            self.assertEqual(button["command_topic"], topic)
+            self.assertFalse(button["retain"])
+            self.assertEqual(button["payload_press"], "SHUTDOWN")
+            connect_client(self.client)
+            self.assertEqual(self.client.subscribe.call_count, 2)
+            self.client.subscribe.assert_called_with(topic)
+            for path, body, retained in ((topic, b"SHUTDOWN", True), (topic, b"shutdown", False),
+                                         (topic + "/other", b"SHUTDOWN", False), (topic, b"SHUTDOWN\n", False)):
+                self.client.on_message(None, None, SimpleNamespace(topic=path, payload=body, retain=retained))
+                self.assertFalse(app.shutdown_request.is_set())
+            for _ in range(2):
+                self.client.on_message(None, None, SimpleNamespace(topic=topic, payload=b"SHUTDOWN", retain=False))
+            power.assert_not_called()
+            self.assertTrue(app.shutdown_request.is_set())
+            with patch.object(app.stopping, "wait", side_effect=lambda _: self.fail("Missed shutdown request")):
+                app._run_loop(Mock())
+            power.assert_called_once_with(["/usr/bin/systemctl", "--no-ask-password", "poweroff"],
+                                          check=True, timeout=5)
+            self.assertTrue(app.stopping.is_set())
+
+    def test_shutdown_success_leaves_message_visible_before_cleanup(self):
+        self.app.display = Mock()
+        with patch.object(application.subprocess, "run"), patch.object(application.time, "sleep") as wait:
+            self.assertTrue(self.app._power_off())
+        self.app.display.show_shutdown.assert_called_once()
+        wait.assert_called_once_with(2)
+        self.assertTrue(self.app.stopping.is_set())
+
+    def test_denied_shutdown_keeps_running_without_retry(self):
+        self.app.display = Mock()
+        self.app.shutdown_request.set()
+        with (patch.object(application.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "systemctl")),
+              self.assertLogs(application.logger, level="ERROR")):
+            self.assertFalse(self.app._power_off())
+        self.assertFalse(self.app.shutdown_request.is_set())
+        self.assertFalse(self.app.stopping.is_set())
+        self.app.display.show_shutdown.assert_not_called()
 
     def test_local_rotation_continues_with_new_interval_while_disconnected(self):
         """A real display manager and MQTT manager share the same runtime settings."""

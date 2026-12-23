@@ -24,7 +24,7 @@ DEFAULTS = {
     },
     "mqtt": {
         "enabled": False, "broker": "homeassistant.local", "port": 1883,
-        "username": "", "password": "", "discovery": True,
+        "username": "", "password": "", "discovery": True, "allow_shutdown": True,
         "discovery_prefix": "homeassistant", "base_topic": "",
         "device": {
             "name": "Air Quality Sensor", "manufacturer": "Pimoroni",

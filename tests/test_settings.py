@@ -34,6 +34,12 @@ class SettingsTests(TestCase):
             self.assertIs(config[section]["enabled"], False)
         self.assertIs(config["display"]["enabled"], True)
 
+    def test_existing_mqtt_settings_allow_shutdown_unless_disabled(self):
+        self.assertTrue(self.load("mqtt: {enabled: true}")["mqtt"]["allow_shutdown"])
+        self.assertFalse(self.load("mqtt: {enabled: true, allow_shutdown: false}")["mqtt"]["allow_shutdown"])
+        with self.assertRaisesRegex(ConfigError, "mqtt.allow_shutdown"):
+            self.load("mqtt: {allow_shutdown: 'false'}")
+
     def test_light_can_be_selected_independently(self):
         """Custom lists may request light without the pressure screen."""
         config = self.load("display: {screens: [light]}")

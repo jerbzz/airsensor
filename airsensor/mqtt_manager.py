@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 from re import fullmatch
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
@@ -43,7 +43,7 @@ class MQTTManager:
     """Manages MQTT publishing to Home Assistant"""
 
     def __init__(self, settings: dict[str, Any], sensor_report, version: str = "unknown",
-                 *, rotation: RotationControl | None = None):
+                 *, rotation: RotationControl | None = None, shutdown_request: Event | None = None):
         self.version = version
         self.sensor_report = sensor_report
         self.discovery_prefix = settings["discovery_prefix"]
@@ -60,6 +60,9 @@ class MQTTManager:
         if discovery and not self.device_identifier:
             logger.warning("MQTT discovery disabled: Pi serial unavailable. Set mqtt.device.identifier.")
         self.availability_topic = f"{self.base_topic}/availability"
+        self.allow_shutdown = settings["allow_shutdown"]
+        self.shutdown_request = shutdown_request if self.allow_shutdown else None
+        self.shutdown_topic = f"{self.base_topic}/shutdown/set"
         self.rotation = rotation
         self.display_topics = {f"{self.base_topic}/display/{key}/set": key
                                for key in ("interval", "screen")} if rotation else {}
@@ -73,8 +76,7 @@ class MQTTManager:
         self.client.on_connect = self._on_connect
         self.client.on_connect_fail = self._on_connect_fail
         self.client.on_disconnect = self._on_disconnect
-        if rotation:
-            self.client.on_message = self._on_display_command
+        self.client.on_message = self._on_command
         self.client.will_set(self.availability_topic, "offline", qos=1, retain=True)
         if settings["username"]:
             self.client.username_pw_set(settings["username"], settings["password"])
@@ -103,6 +105,8 @@ class MQTTManager:
             client.publish(f"{self.base_topic}/version", self.version, qos=1, retain=True)
             if self.device_identifier:
                 self._send_discovery()
+            if self.shutdown_request is not None:
+                client.subscribe(self.shutdown_topic)
             for topic, key in self.display_topics.items():
                 client.subscribe(topic)
                 self._publish_display_state(key)
@@ -113,10 +117,16 @@ class MQTTManager:
         value = state.seconds if key == "interval" else state.selection
         self.client.publish(f"{self.base_topic}/display/{key}", value, retain=True)
 
-    def _on_display_command(self, _client, _userdata, message):
+    def _on_command(self, _client, _userdata, message):
         """Ignore broker replays and invalid commands. LCD drawing stays on the main thread."""
+        if message.retain:
+            return
+        if message.topic == self.shutdown_topic and self.shutdown_request is not None:
+            if message.payload == b"SHUTDOWN":
+                self.shutdown_request.set()
+            return
         key = self.display_topics.get(message.topic)
-        if key and not message.retain and self.rotation.command(key, message.payload):
+        if key and self.rotation.command(key, message.payload):
             self._publish_display_state(key)
 
     @staticmethod
@@ -180,6 +190,19 @@ class MQTTManager:
                                  step=1, mode="box", unit_of_measurement="s")
             components[f"display_{key}"] = component
 
+        if self.shutdown_request is not None:
+            components["shutdown"] = {
+                "platform": "button",
+                "name": "Safe shutdown",
+                "unique_id": f"{identifier}-shutdown",
+                "icon": "mdi:power",
+                "entity_category": "config",
+                "command_topic": self.shutdown_topic,
+                "payload_press": "SHUTDOWN",
+                "retain": False,
+                "qos": 0,
+            }
+
         payload = {
             "device": device,
             "origin": {"name": "Airsensor", "sw_version": self.version},
@@ -187,6 +210,11 @@ class MQTTManager:
             "components": components,
         }
         topic = f"{self.discovery_prefix}/device/{identifier}/config"
+        if not self.allow_shutdown:
+            # Home Assistant needs a platform-only update to remove a previously discovered button.
+            components["shutdown"] = {"platform": "button"}
+            self.client.publish(topic, json.dumps(payload))
+            del components["shutdown"]
         self.client.publish(topic, json.dumps(payload), retain=True)
         logger.debug("Sent device discovery to %s", topic)
 

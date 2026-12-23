@@ -151,6 +151,7 @@ class InstallerTests(unittest.TestCase):
                   patch.object(Path, "symlink_to"), patch.object(Path, "replace"),
                   patch.object(install, "run") as run, patch.object(install.subprocess, "run") as command):
                 install.activate(release, reboot_required)
+            run.assert_any_call("install", "-m", "644", "installer/50-airsensor.rules", install.POWER_RULE)
             run.assert_any_call("systemctl", "enable", "airsensor")
             self.assertEqual(call("systemctl", "restart", "airsensor") in run.call_args_list, not reboot_required)
             self.assertEqual(command.call_count, int(not reboot_required))
@@ -224,7 +225,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_native_packages_use_prebuilt_drivers_on_both_architectures(self):
         """Use the distro image libraries on 32-bit installs and skip apt recommendations."""
-        common = ("python3-venv", "fonts-dejavu-core", "python3-spidev")
+        common = ("python3-venv", "fonts-dejavu-core", "polkitd", "python3-spidev")
         for is_64_bit, packages in ((True, common), (False, common + ("python3-pil", "python3-numpy"))):
             with self.subTest(is_64_bit=is_64_bit):
                 with (patch.object(install, "IS_64_BIT_PYTHON", is_64_bit),

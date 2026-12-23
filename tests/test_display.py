@@ -38,6 +38,13 @@ class DisplayTests(unittest.TestCase):
                 self.assertEqual(driver.call_args.kwargs["rotation"], rotation)
                 driver.return_value.set_backlight.assert_called_once_with(backlight)
 
+    def test_shutdown_replaces_the_current_frame(self):
+        self.display.show_shutdown()
+        self.display.draw.rectangle.assert_called_once()
+        self.display.draw.text.assert_called_once_with(
+            (80, 40), "Shutting down…", font=self.display.fonts["medium"], fill=self.lcd.WHITE, anchor="mm")
+        self.display.disp.display.assert_called_once_with(self.display.img)
+
     def test_co2_thresholds(self):
         """Keep labels and colours aligned on either side of each boundary."""
         del self.display._render_co2

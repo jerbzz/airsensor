@@ -153,6 +153,12 @@ class DisplayManager:
         self.draw.text((10, 50), "Initialising...", font=self.fonts['small'], fill=WHITE)
         self.disp.display(self.img)
 
+    def show_shutdown(self):
+        """Show the pending power-off until normal cleanup switches off the LCD."""
+        self.clear()
+        self._centre("Shutting down…", WIDTH // 2, HEIGHT // 2, WHITE, "medium")
+        self.disp.display(self.img)
+
     def clear(self):
         """Clear the display"""
         self.draw.rectangle((0, 0, WIDTH, HEIGHT), BLACK)

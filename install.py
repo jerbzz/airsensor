@@ -12,6 +12,7 @@ CURRENT = ROOT / "current"
 CONFIG = Path("/etc/airsensor/config.yaml")
 LEGACY = Path("/opt/airsensor/config/config.yaml")
 UNIT = Path("/etc/systemd/system/airsensor.service")
+POWER_RULE = Path("/etc/polkit-1/rules.d/50-airsensor.rules")
 MODEL = Path("/proc/device-tree/model")
 DEFAULT_CONFIG = Path("config/config.yaml.default")
 BOOT_CONFIGS = (Path("/boot/firmware/config.txt"), Path("/boot/config.txt"))
@@ -41,7 +42,7 @@ def prepare_system():
     print("Installing Raspberry Pi OS packages.", flush=True)
     run("apt-get", "update")
     run("apt-get", "install", "-y", "--no-install-recommends", "python3-venv", "fonts-dejavu-core",
-        *packaged_drivers())
+        "polkitd", *packaged_drivers())
     account = subprocess.run(["id", "-u", "airsensor"], check=False,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if account.returncode:
@@ -216,6 +217,7 @@ def activate(release, reboot_required=False):
         backup = ROOT / "original.service"
         if not backup.exists():
             shutil.copy2(UNIT, backup)
+    run("install", "-m", "644", "installer/50-airsensor.rules", POWER_RULE)
     link = release.parent / f"{release.name}.new"
     link.symlink_to(release)
     link.replace(CURRENT)
