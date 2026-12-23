@@ -8,7 +8,7 @@ For significant choices, explain the practical trade-offs and recommend one appr
 
 ## Development
 
-- Read ROADMAP.md and check the current branch and working tree before editing. Work on `v2`. Keep `main` and the `v1.0.0` baseline intact.
+- Read ROADMAP.md and check the current branch and working tree before editing. After the v2 merge, use `main` for routine development and short-lived branches for substantial or experimental changes. Preserve all release tags, including `v1.0.0`.
 - Prefer readable, idiomatic Python and the standard library. Prefer native Home Assistant features. Justify new dependencies.
 - Keep local sensing and the display working when MQTT is unavailable. Preserve existing entity IDs, topics and user settings unless an explicit migration is agreed.
 - Work locally first. Show the diff and test results. Obtain explicit approval before committing, pushing, merging, deleting, changing configuration or deploying to hardware.

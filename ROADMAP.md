@@ -449,9 +449,11 @@ verify the following on tagged builds.
   00:30:57 GMT with zero restarts. GPIO9 and GPIO24 were high. Home Assistant
   recorded eight readings at 00:31:58, all three PM readings at 00:32:38 and
   SCD41 temperature and humidity at 00:34:59. All 13 entities recovered.
-- [ ] **6c** - Upgrade from `v2.0.0-rc.1` to `v2.0.0`, verify that the YAML
-  is unchanged and roll back to RC1. Return to the final tag and confirm
-  fresh readings before publishing the stable release.
+- [ ] **6c** - Verify the final archive and upgrade the Pi from RC1 to
+  `v2.0.0`. Confirm the YAML checksum, version in the journal and Home
+  Assistant, and fresh readings from all 13 entities before publishing.
+  The RC1 rollback and cold boot checks cover the unchanged application,
+  dependencies, configuration and service definition.
 - **6.5** - clean up documentation - "less is more"
 
 ### Post-release Pi checks

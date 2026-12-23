@@ -1,7 +1,7 @@
 # Enviro+ Airsensor
 
-[![Unit tests](https://github.com/jerbzz/airsensor/actions/workflows/tests.yml/badge.svg?branch=v2)](https://github.com/jerbzz/airsensor/actions/workflows/tests.yml?query=branch%3Av2)
-[![Pylint](https://github.com/jerbzz/airsensor/actions/workflows/pylint.yml/badge.svg?branch=v2)](https://github.com/jerbzz/airsensor/actions/workflows/pylint.yml?query=branch%3Av2)
+[![Unit tests](https://github.com/jerbzz/airsensor/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/jerbzz/airsensor/actions/workflows/tests.yml?query=branch%3Amain)
+[![Pylint](https://github.com/jerbzz/airsensor/actions/workflows/pylint.yml/badge.svg?branch=main)](https://github.com/jerbzz/airsensor/actions/workflows/pylint.yml?query=branch%3Amain)
 
 A system to collect data from the Pimoroni Enviro+ and deliver it to HomeAssistant.
 
@@ -40,12 +40,10 @@ A system to collect data from the Pimoroni Enviro+ and deliver it to HomeAssista
 ### 2. Install or update Airsensor
 
 Run as your usual Pi user. Before upgrading v2, [record the current release path](#manual-rollback).
-Use the installer from the [v2 tag](https://github.com/jerbzz/airsensor/tags) you want.
-The example uses the planned first release candidate and will work once that tag is published.
-Review [install.sh](install.sh) and [install.py](install.py) for your chosen version first.
+Review [install.sh](install.sh) and [install.py](install.py) before installing v2.0.0.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/refs/tags/v2.0.0-rc.1/install.sh -o airsensor-install.sh &&
+curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/refs/tags/v2.0.0/install.sh -o airsensor-install.sh &&
 bash airsensor-install.sh
 ```
 
@@ -441,7 +439,7 @@ if needed. Start with an unused `/opt/airsensor-dev` path.
 sudo mkdir -m 0755 /opt/airsensor-dev &&
 sudo chown "$(id -u):$(id -g)" /opt/airsensor-dev &&
 cd /opt/airsensor-dev &&
-(umask 022 && git clone --branch v2 --single-branch https://github.com/jerbzz/airsensor.git .)
+(umask 022 && git clone --branch main --single-branch https://github.com/jerbzz/airsensor.git .)
 ```
 
 **Enable development mode** on a new or existing checkout.
