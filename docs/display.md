@@ -86,6 +86,14 @@ two configuration entities.
 A service restart restores Automatic and the YAML interval. A broker outage
 preserves current choices and local operation.
 
+With MQTT discovery enabled, disabling the display or configuring fewer
+than two screens tells Home Assistant to remove both controls. Airsensor
+sends the [removal update](https://www.home-assistant.io/integrations/mqtt/)
+on each connection, then retains the current device configuration. If
+Home Assistant was offline during removal, restart Airsensor once Home
+Assistant is connected to the broker. Re-enabling rotation restores both
+controls with their original unique IDs.
+
 The following topics are relative to the existing base topic. With discovery
 off the same topics work manually. Only trusted publishers should have
 permission to write command topics.

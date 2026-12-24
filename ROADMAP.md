@@ -640,6 +640,20 @@ MQTT could start. The user confirmed that publishing resumed with `screens: []`.
   and SIGTERM handlers during blocked reads and verified that real workers
   finished before the simulated hardware closed.
 
+- [x] Check discovery after switching to an empty list. Home Assistant still
+  showed both controls. The retained payload contained 13 sensors and the
+  shutdown button, with neither `display_screen` nor `display_interval`.
+  Both `a98071e` and `1c7677e` omit the controls without sending an explicit
+  removal update.
+- [x] Extend the shutdown button's removal logic to inactive display controls.
+  Simulated connections verified the temporary platform-only update, the
+  retained configuration, combined removals, reconnects and restoration.
+  Changing six screens to five updated only the selector options and
+  preserved the gas sensors. All 235 tests passed locally. Pylint scored 9.53/10.
+- [ ] Verify in Home Assistant that switching from multiple screens to zero
+  or one removes both controls and restoring multiple screens brings them
+  back without duplicates.
+
 **Verified locally.** All 227 tests passed on Windows. Pylint scored 9.51/10.
 OS signal delivery and physical shutdown on the Pi remain unverified for this change.
 

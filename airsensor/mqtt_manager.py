@@ -250,12 +250,18 @@ class MQTTManager:
         }
 
     def _send_discovery(self):
-        """Remove a disabled shutdown button before retaining the current configuration."""
+        """Remove inactive controls before retaining the current configuration."""
         topic = f"{self.discovery_prefix}/device/{self.device_identifier}/config"
         payload = self._discovery_payload()
+        # Home Assistant removes a component when only its platform is supplied.
+        removals = {}
+        if not self.display_topics:
+            removals["display_screen"] = {"platform": "select"}
+            removals["display_interval"] = {"platform": "number"}
         if not self.allow_shutdown:
-            # Home Assistant needs a platform-only update to remove a previously discovered button.
-            components = payload["components"] | {"shutdown": {"platform": "button"}}
+            removals["shutdown"] = {"platform": "button"}
+        if removals:
+            components = payload["components"] | removals
             self._publish_current(topic, json.dumps(payload | {"components": components}))
         self._publish_current(topic, json.dumps(payload), retain=True)
         logger.debug("Queued device discovery to %s", topic)

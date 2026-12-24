@@ -138,6 +138,59 @@ class ApplicationTests(SensorTestCase):
                 self.assertEqual(app.sensors.read_environment()["enviro"].lux, None if rotating else 18)
                 app.stop()
 
+    def _display_discovery(self, screens):
+        """Collect device discovery messages from a fresh start with these screens."""
+        self.client.reset_mock()
+        self.config["mqtt"].update(enabled=True, base_topic="test/pi", discovery=True)
+        self.config["mqtt"]["device"]["identifier"] = "test"
+        self.config["display"]["screens"] = screens
+        app = application.Airsensor(self.config)
+        with (patch.object(application.DisplayManager, "_initialise"),
+              patch.object(application, "software_version", return_value="test"), redirect_stdout(StringIO())):
+            app.initialise()
+        connect_client(self.client)
+        app.stop()
+        return [c for c in self.client.publish.call_args_list if c.args[0] == "homeassistant/device/test/config"]
+
+    def test_shorter_rotation_only_changes_screen_options(self):
+        """Removing Gas from a six-screen rotation keeps both controls and all sensors."""
+        self.config["scd41"]["enabled"] = True
+        self.config["pms5003"]["enabled"] = True
+        initial, = self._display_discovery(["co2", "temp", "pm", "gas", "light", "summary"])
+        updated, = self._display_discovery(["co2", "temp", "pm", "light", "summary"])
+        self.assertTrue(initial.kwargs["retain"])
+        self.assertTrue(updated.kwargs["retain"])
+        expected = json.loads(initial.args[1])
+        components = expected["components"]
+        self.assertIn("display_interval", components)
+        self.assertTrue({"oxi", "red", "nh3"} <= components.keys())
+        options = components["display_screen"]["options"]
+        self.assertEqual(options, ["Automatic", "CO₂", "Climate", "Particulates", "Gas", "Light", "Summary"])
+        options.remove("Gas")
+        self.assertEqual(json.loads(updated.args[1]), expected)
+
+    def test_display_discovery_removes_and_restores_controls(self):
+        """Keep the same device, sensors and shutdown button across rotation changes."""
+        rotating = ["temp", "light"]
+        initial, = self._display_discovery(rotating)
+        self.assertTrue(initial.kwargs["retain"])
+        expected = json.loads(initial.args[1])
+        components = expected["components"]
+        self.assertIn("shutdown", components)
+        self.assertEqual(components.pop("display_screen")["platform"], "select")
+        self.assertEqual(components.pop("display_interval")["platform"], "number")
+        for screens in ([], ["summary"]):
+            with self.subTest(screens=screens):
+                removal, current = self._display_discovery(screens)
+                self.assertFalse(removal.kwargs.get("retain", False))
+                before = json.loads(removal.args[1])
+                self.assertEqual(before["components"].pop("display_screen"), {"platform": "select"})
+                self.assertEqual(before["components"].pop("display_interval"), {"platform": "number"})
+                self.assertEqual(before, expected)
+                self.assertTrue(current.kwargs["retain"])
+                self.assertEqual(json.loads(current.args[1]), expected)
+                self.assertEqual(self._display_discovery(rotating), [initial])
+
     def test_disabled_shutdown_removes_button_and_rejects_commands(self):
         self.config["mqtt"].update(enabled=True, base_topic="test/pi", discovery=True, allow_shutdown=False)
         self.config["mqtt"]["device"]["identifier"] = "test"
@@ -152,6 +205,8 @@ class ApplicationTests(SensorTestCase):
                             if entry.args[0] == "homeassistant/device/test/config"]
         before = json.loads(removal.args[1])
         self.assertEqual(before["components"].pop("shutdown"), {"platform": "button"})
+        self.assertEqual(before["components"].pop("display_screen"), {"platform": "select"})
+        self.assertEqual(before["components"].pop("display_interval"), {"platform": "number"})
         self.assertEqual(before, json.loads(current.args[1]))
         self.assertTrue(current.kwargs["retain"])
         message = SimpleNamespace(topic="test/pi/shutdown/set", payload=b"SHUTDOWN", retain=False)

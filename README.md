@@ -78,7 +78,9 @@ keep working if the broker goes offline.
 
 With multiple screens configured, **Display screen** holds a chosen screen
 or resumes automatic rotation. **Screen interval** sets the time between
-screens in seconds.
+screens in seconds. With discovery enabled, disabling the display or
+configuring fewer than two screens removes both controls on the next
+connection to Home Assistant's MQTT broker.
 
 ### Safe shutdown
 

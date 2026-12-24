@@ -30,10 +30,10 @@ class MQTTTests(unittest.TestCase):
     def discovery(self, topic="homeassistant/device/airsensor_01/config"):
         """Return the single retained device payload from this connection."""
         self.connect()
-        messages = [message for message in self.client.publish.call_args_list if message.args[0].endswith("/config")]
+        messages = [message for message in self.client.publish.call_args_list
+                    if message.args[0].endswith("/config") and message.kwargs.get("retain")]
         self.assertEqual(len(messages), 1)
         self.assertEqual(messages[0].args[0], topic)
-        self.assertTrue(messages[0].kwargs["retain"])
         return json.loads(messages[0].args[1])
 
     def test_hardware_combinations(self):
@@ -241,7 +241,7 @@ class MQTTTests(unittest.TestCase):
                 self.assertEqual(recovered["availability"], "online")
                 self.assertTrue(any(c.args[0] == topic for c in self.client.publish.call_args_list))
 
-    def test_shutdown_removal_preserves_retained_discovery_on_reconnect(self):
+    def test_control_removal_preserves_retained_discovery_on_reconnect(self):
         """Send a temporary removal followed by the same clean payload on each connection."""
         make_mqtt(allow_shutdown=False)
         self.connect()
@@ -254,6 +254,8 @@ class MQTTTests(unittest.TestCase):
         self.assertTrue(retained.kwargs["retain"])
         payload = json.loads(removal.args[1])
         self.assertEqual(payload["components"].pop("shutdown"), {"platform": "button"})
+        self.assertEqual(payload["components"].pop("display_screen"), {"platform": "select"})
+        self.assertEqual(payload["components"].pop("display_interval"), {"platform": "number"})
         self.assertEqual(payload, json.loads(retained.args[1]))
 
     def test_reconnect_repeats_discovery(self):
@@ -261,7 +263,7 @@ class MQTTTests(unittest.TestCase):
         make_mqtt()
         self.connect()
         first = self.client.publish.call_args_list.copy()
-        self.assertEqual(len(first), 7)
+        self.assertEqual(len(first), 8)
         self.assertEqual(first[:5], [call(f"{BASE_TOPIC}/availability", "offline", retain=True)] + [
             call(f"{BASE_TOPIC}/{source}/availability", "offline", retain=True)
             for source in ("scd41", "scd41/temperature", "scd41/humidity", "pms5003")
