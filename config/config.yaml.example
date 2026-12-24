@@ -26,6 +26,8 @@ display:
   rotation: 270  # 0, 90, 180 or 270 degrees
   cycle_time: 10  # seconds per screen
   # Add baro anywhere for a standalone Pressure screen. Climate also shows pressure.
+  # Omit screens for the default rotation. Use screens: [] to keep the LCD dark.
+  # A bare screens: or screens: null also leaves the LCD dark.
   screens:  # in rotation order, skipping screens whose readings are unavailable
     - co2
     - temp

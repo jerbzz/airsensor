@@ -614,6 +614,20 @@ All 14 Pillow previews matched pixel for pixel across seven screens with
 full readings and partial readings under HOLD. Used Arial Bold in place of
 DejaVu Sans Bold. Physical LCD verification remains open.
 
+**7.5D follow-up — Empty screen lists**
+
+On the Pi trial at `1c7677e`, a bare `screens:` failed validation before
+MQTT could start. The user confirmed that publishing resumed with `screens: []`.
+
+- [x] Treat a bare `display.screens` key, a list with every entry commented
+  out and explicit `null` like `screens: []`. Keep the default rotation when
+  the key is omitted. Continue rejecting strings, numbers and unknown names.
+- [x] Add regression tests for these YAML cases. Document the distinction in
+  the display guide and example configuration, recommending `screens: []`.
+- [ ] On the Pi, compare a bare `screens:` with `screens: []`. Verify that
+  the LCD stays blank with the backlight off and MQTT readings continue
+  in both cases. Omit the key and confirm the default rotation returns.
+
 #### 7.5E — Application cleanup
 
 - [x] Share one condition for fast inputs and rotation controls. Verified

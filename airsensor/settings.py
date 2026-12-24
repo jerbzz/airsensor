@@ -140,6 +140,9 @@ def load_config(path=DEFAULT_CONFIG_PATH):
 
     try:
         config = _with_defaults({} if values is None else values, DEFAULTS)
+        # YAML gives a bare screens: key the value None, even with commented-out entries.
+        if config["display"]["screens"] is None:
+            config["display"]["screens"] = []
         _validate_general_and_display(config["general"], config["display"])
         _validate_sensors(config)
         _validate_mqtt(config["mqtt"])

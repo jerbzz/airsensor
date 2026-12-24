@@ -48,6 +48,21 @@ class SettingsTests(TestCase):
             config = self.load("display: {screens: [baro, temp, light]}")
         self.assertEqual(config["display"]["screens"], ["baro", "temp", "light"])
 
+    def test_empty_screen_settings_match_an_explicit_empty_list(self):
+        """A bare key, including a commented-out rotation, keeps MQTT enabled."""
+        prefix = "mqtt: {enabled: true}\ndisplay:\n  screens:"
+        expected = self.load(prefix + " []")
+        self.assertEqual(expected["display"]["screens"], [])
+        self.assertTrue(expected["mqtt"]["enabled"])
+        for value in ("", " null", "\n    # - temp\n    # - pm"):
+            with self.subTest(value=value):
+                self.assertEqual(self.load(prefix + value), expected)
+
+    def test_omitted_screens_keep_the_default_rotation(self):
+        """Other display settings do not override an omitted screen list."""
+        config = self.load("display: {brightness: 0.5}")
+        self.assertEqual(config["display"]["screens"], DEFAULTS["display"]["screens"])
+
     def test_invalid_screen_entries_report_the_field(self):
         """Unhashable YAML entries should also produce a normal settings error."""
         for entry in ("unknown", "null", "[temp]", "{key: light}"):
@@ -137,6 +152,10 @@ mqtt:
             ("display: {cycle_time: true}", "display.cycle_time"),
             ("display: {brightness: .nan}", "display.brightness"),
             ("display: {rotation: 45}", "display.rotation"),
+            ("display: {screens: temp}", "display.screens"),
+            ("display: {screens: ''}", "display.screens"),
+            ("display: {screens: 0}", "display.screens"),
+            ("display: {screens: false}", "display.screens"),
             ("display: {screens: [12]}", "display.screens"),
             ("display: {screens: [temperatue]}", "display.screens"),
             ("bme280: {temperature_offset: .nan}", "bme280.temperature_offset"),

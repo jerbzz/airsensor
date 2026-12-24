@@ -49,8 +49,12 @@ Restarting the application clears all history.
 
 Set `display.screens` in YAML to choose the rotation order. Omitting it uses
 the first six entries below. Add `baro` anywhere for a separate pressure
-reading, including alongside Climate. Use `screens: []` to leave the LCD
-dark during normal operation.
+reading, including alongside Climate.
+
+Use `screens: []` to keep the LCD blank and the backlight off while sensing
+and any enabled MQTT reporting continue. A bare `screens:`, a list with every
+entry commented out and `screens: null` have the same effect. To restore
+the default rotation, omit the entire `screens` setting.
 
 | YAML key | Screen | Readings |
 | --- | --- | --- |
