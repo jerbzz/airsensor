@@ -72,3 +72,20 @@ that time before attributing the event to hardware. After all 13 entities
 recovered at 01:09:51, none entered unknown or unavailable through 02:07.
 Recorder history can omit repeated values, so it cannot prove every report
 arrived. No failures were induced for this review.
+
+## 23–24 December 2026 · Overnight comparison · GMT
+
+During the `1c7677e` trial from 22:42:37 to 07:54:00, the SONOFF SNZB-02B
+Garage sensor was beside the Pi. Each recorded SONOFF change was paired
+with the median of the preceding five minutes of recorded Airsensor values.
+The table gives the median difference across those comparisons,
+calculated as Airsensor minus SONOFF. The initial snapshot was excluded.
+
+| Measurement | SONOFF changes | SCD41 | BME280 |
+| --- | ---: | ---: | ---: |
+| Temperature | 26 | −0.79 °C | −8.99 °C |
+| Relative humidity | 32 | +3.72 percentage points | −3.43 percentage points |
+
+The differences describe this placement. The SONOFF was beside the Pi,
+and the Enviro+ had been moved away from the Pi. Check installed offsets
+and repeat with the sensors in the same air before adjusting calibration.

@@ -72,7 +72,7 @@ on both the feature branch and the merge commit. The PR unit tests also passed.
   Ten environmental sensors and both controls returned at 03:19:13 with
   Light and the five-second interval preserved. All three PM entities
   returned together at 03:22:14, each reporting 0 µg/m³.
-  The temporary firewall table was gone and the service remained active with zero restarts.
+  The Pi reported the test table absent, PID 1858 active and zero restarts.
   The journal showed MQTT retries at 03:15:24, 03:15:56 and 03:17:00.
 
 ### Phase 7.5 — Reliability and maintainability
@@ -91,7 +91,10 @@ and review the diff. Record Pi and broker checks separately after approval.
   by events in real threads, light and proximity polling continued.
 - [x] Skip particle scheduling when the PMS5003 is disabled. Verified zero
   reads and retained offline status on both simulated MQTT reports.
-- [ ] Verify responsiveness and concurrent sensor reads on the Pi.
+- [x] On the Pi, proximity gestures and live refresh worked during normal
+  sampling. See the four-screen trial in 7.5D.
+- [ ] Verify responsiveness during deliberately overlapping slow sensor
+  reads on the Pi. So far this case has only been simulated.
 
 **Verified locally.** All 205 tests passed on Windows with Python 3.12.14.
 Pylint scored 9.48/10 with Pi driver imports and Linux-specific checks
@@ -109,7 +112,8 @@ unresolved on Windows.
 
 **Verified locally.** All 210 tests passed on Windows. Pylint scored 9.48/10.
 Pillow with its fallback font and a simulated LCD driver showed a black frame,
-the shutdown message and a final black frame. Physical LCD checks remain open.
+the shutdown message and a final black frame. See 7.5D and 7.5E for the
+physical LCD checks. Backlight failures were simulated.
 
 #### 7.5C — MQTT reliability
 
@@ -120,13 +124,34 @@ the shutdown message and a final black frame. Physical LCD checks remain open.
   feedback and subscriptions. Use named session states to retry incomplete
   setup at the next report or reconnect before announcing online status.
   Verified local screen selection survives failed feedback and reconnect.
-- [ ] Repeat the Phase 7 broker interruption check on the Pi. Confirm the
-  held screen and interval survive, readings precede online status and
-  PM entities wait for a fresh frame.
+- [x] Repeat the Phase 7 broker interruption on the Pi at `1c7677e`.
+  On 23 December 2026 (GMT), Home Assistant recorded all 16 entities
+  unavailable at 22:36:26. At 22:39:36, ten environmental sensors, both
+  display controls and the shutdown button returned. Light and the five-second
+  interval survived. All three PM entities remained unavailable at that point.
+  At 22:42:36, PM1, PM2.5 and PM10 returned together at 0, 0 and 1 µg/m³.
+  PM2.5 had been 1 µg/m³ before the outage.
+  The Pi logged a failed publish during disconnection at 22:35:16 and
+  seven failed reconnect attempts through 22:37:23. After recovery the
+  temporary firewall table was gone and PID 2240 was active with zero
+  restarts. At 19 min 33 s uptime, the process used 47.9 MiB RSS and
+  eight threads, with 4.7% average CPU use.
+- [ ] Verify the order of readings and online announcements from an MQTT
+  message trace. Home Assistant history records the resulting entity states.
+
+**Overnight Pi trial at `1c7677e`, 23–24 December 2026 (GMT).** From
+22:42:37 to 07:54:00, Home Assistant recorded no unknown or unavailable
+states across all 16 entities. At least one environmental reading changed
+in each of 1,654 expected 20-second intervals. The selector returned to
+Automatic at 22:47:14 and the interval stayed at five seconds. Unchanged
+values can be absent from history, so individual PM frames remain unverified.
+At 9 h 31 min 06 s uptime, PID 2240 remained active with zero restarts
+and eight threads. RSS rose by 56 KiB (49,076 to 49,132 KiB), virtual
+memory stayed at 739,964 KiB and lifetime average CPU use rose from
+4.7% to 5.3%. The service journal had no entries since 22:42:37.
 
 **Verified locally.** All 217 tests passed on Windows, including seven new
-tests with a simulated MQTT client. Pylint scored 9.50/10. Broker acceptance
-and delivery remain unverified on the Pi.
+tests with a simulated MQTT client. Pylint scored 9.50/10.
 
 #### 7.5D — Display simplification
 
@@ -144,7 +169,15 @@ and delivery remain unverified on the Pi.
 **Verified locally.** All 224 tests passed on Windows. Pylint scored 9.51/10.
 All 14 Pillow previews matched pixel for pixel across seven screens with
 full readings and partial readings under HOLD. Used Arial Bold in place of
-DejaVu Sans Bold. Physical LCD verification remains open.
+DejaVu Sans Bold.
+
+**Four-screen Pi trial at `1c7677e`.** The LCD rotated through Summary,
+Climate (`temp`), Pressure and Light in order. Climate included pressure.
+Proximity held the screen with live updates and withdrawal advanced it.
+Home Assistant updated the selector to Automatic and those four screens.
+Selecting Pressure ignored gestures. Returning to Automatic allowed a full
+five seconds before advancing. Before the broker interruption, the user
+confirmed Light and five seconds on the retained MQTT state topics.
 
 **7.5D follow-up — Empty screen lists**
 
@@ -156,9 +189,19 @@ MQTT could start. The user confirmed that publishing resumed with `screens: []`.
   the key is omitted. Continue rejecting strings, numbers and unknown names.
 - [x] Add regression tests for these YAML cases. Document the distinction in
   the display guide and example configuration, recommending `screens: []`.
-- [ ] On the Pi, compare a bare `screens:` with `screens: []`. Verify that
-  the LCD stays blank with the backlight off and MQTT readings continue
-  in both cases. Omit the key and confirm the default rotation returns.
+- [x] On the Pi at `fcb91c9`, a bare `screens:` started with zero automatic
+  restarts. The LCD stayed blank, the backlight stayed off and gestures had
+  no effect. Home Assistant received fresh sensor readings.
+- [x] On the same build, `screens: []` matched the bare key. Physical checks
+  passed and Home Assistant kept the same 13 sensors and shutdown button.
+  Both display controls disappeared and fresh MQTT readings continued.
+- [x] Omitting the display section after `screens: []` restored all six
+  screens on the Pi. Home Assistant showed the original 16 entity IDs
+  without duplicates. Both controls returned at 16:30:22 GMT on 24 December.
+  The selector listed Automatic followed by the six screens in order.
+  The interval changed from 10 to 2 seconds and back to 10.
+  All 16 entities were available when SCD41 temperature and humidity
+  returned at 16:33:22 GMT.
 
 #### 7.5E — Application cleanup
 
@@ -172,6 +215,19 @@ MQTT could start. The user confirmed that publishing resumed with `screens: []`.
   and SIGTERM handlers during blocked reads and verified that real workers
   finished before the simulated hardware closed.
 
+**Pi trial at `1c7677e` with `screens: []` (7.5B and 7.5E).** The LCD
+stayed blank with the backlight off, including during proximity gestures.
+Home Assistant continued receiving environmental and light updates, CO₂
+remained available and particle readings continued across sleep/wake cycles.
+
+**Single-screen trial at `1c7677e` with `screens: [summary]`.** Summary
+stayed lit and refreshed without HOLD or any response to proximity gestures.
+Home Assistant readings continued updating. The service was active with zero
+automatic restarts and no journal entries in the three-minute check.
+Discovery again contained 13 sensors and the shutdown button. Home Assistant
+still offered the full screen list. In both trials, changing the interval
+produced no new MQTT state response from the Pi.
+
 - [x] Check discovery after switching to an empty list. Home Assistant still
   showed both controls. The retained payload contained 13 sensors and the
   shutdown button, with neither `display_screen` nor `display_interval`.
@@ -182,12 +238,30 @@ MQTT could start. The user confirmed that publishing resumed with `screens: []`.
   retained configuration, combined removals, reconnects and restoration.
   Changing six screens to five updated only the selector options and
   preserved the gas sensors. All 235 tests passed locally. Pylint scored 9.53/10.
-- [ ] Verify in Home Assistant that switching from multiple screens to zero
-  or one removes both controls and restoring multiple screens brings them
-  back without duplicates.
+- [x] Establish the four-screen baseline on the Pi at `fcb91c9`. Rotation,
+  proximity and refresh passed with zero restarts. Home Assistant retained
+  all 16 entity IDs and showed Automatic, Summary, Climate, Pressure and
+  Light in order, with a ten-second interval.
+- [x] Switching from four screens to a bare `screens:` removed only the
+  selector and interval control. Home Assistant kept all 13 sensor entity
+  IDs and the shutdown button.
+- [x] With Summary alone on `fcb91c9`, physical checks passed and Home
+  Assistant kept the same 14 entity IDs. Both controls remained absent.
+- [x] Omitting the display section on `fcb91c9` restored the six default
+  screens. Home Assistant showed the original 16 entity IDs with no duplicates,
+  Automatic followed by the six screens in order and a ten-second interval.
+- [x] After reducing six screens to five on `fcb91c9`, Home Assistant kept
+  all 16 entity IDs. Only Gas disappeared from the selector. All three gas
+  measurements updated at 16:23:11 and again at 16:23:31 GMT on 24 December.
 
 **Verified locally.** All 227 tests passed on Windows. Pylint scored 9.51/10.
-OS signal delivery and physical shutdown on the Pi remain unverified for this change.
+
+**Graceful service stop on the Pi at `1c7677e`, 24 December 2026 (GMT).**
+`systemctl stop airsensor` took 1.054 s. Systemd reported success, exit
+status 0 and an inactive service at 07:57:56. The journal showed no cleanup
+errors or MQTT acknowledgement warnings. Home Assistant recorded all 16
+entities becoming unavailable between 07:57:56.402 and 07:57:56.409.
+This tested SIGTERM while the Pi remained powered on.
 
 #### 7.5F — General maintenance
 
