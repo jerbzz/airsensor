@@ -292,8 +292,10 @@ The broker, hardware and installer system commands were simulated.
   All three classes passed independently (14, 13 and 11 tests). The 38 tests
   and four helpers retained their original bodies. All 235 tests passed
   without skips and matched the planned IDs. Pylint scored 9.54/10.
-- [ ] 7.5G.3 — Prefer visible display behaviour over private renderer calls.
-  Compare discovered tests before and after the changes.
+- [x] 7.5G.3 — Check the text drawn for each frame using real renderers and
+  a simulated LCD. All 40 display tests passed independently and all 235
+  suite tests passed with the same IDs as 7.5G.2. Five simulated rendering
+  and selection faults triggered the expected failures. Pylint scored 9.56/10.
 - [ ] Update the Windows fallback for the local dependencies in
   `build/check-deps` and `build/test-deps` and Git Bash. Run it from a fresh
   PowerShell session and confirm both shell installer tests execute.

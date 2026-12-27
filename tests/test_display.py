@@ -11,7 +11,7 @@ from airsensor.sensors import EnviroData, PMS5003Data, SCD41Data
 
 
 class DisplayTests(unittest.TestCase):
-    """Observe the selected renderer without comparing pixels."""
+    """Check screen selection and drawing commands without comparing pixels."""
 
     def setUp(self):
         with patch.dict(sys.modules, {"PIL": Mock(), "ST7735": Mock()}):
@@ -26,9 +26,6 @@ class DisplayTests(unittest.TestCase):
         self.display.draw = Mock()
         self.display.draw.textlength.return_value = 30
         self.display.fonts = {key: Mock() for key in ("tiny", "small", "medium", "large", "huge")}
-        self.display._render_co2 = Mock()
-        self.display._render_pm = Mock()
-        self.display._render_baro = Mock()
 
     def test_rotation_and_backlight_reach_the_driver(self):
         """Apply the fresh LCD defaults and preserve explicit zero settings."""
@@ -91,8 +88,6 @@ class DisplayTests(unittest.TestCase):
 
     def test_co2_thresholds(self):
         """Keep labels and colours aligned on either side of each boundary."""
-        del self.display._render_co2
-        self.display.fonts["huge"] = Mock()
         for ppm, label, colour in (
             (799, "GOOD", (86, 230, 141)),
             (800, "MODERATE", (255, 184, 52)),
@@ -117,8 +112,6 @@ class DisplayTests(unittest.TestCase):
 
     def test_pm_thresholds(self):
         """Use the same PM colours on the detail and summary screens."""
-        del self.display._render_pm
-        self.display.fonts["large"] = Mock()
         for value, colour in ((11, (86, 230, 141)), (12, (255, 184, 52)), (34, (255, 184, 52)), (35, (255, 89, 81))):
             sample = SimpleNamespace(pm1=None, pm25=value, pm10=None, acquired_at=None)
             self.check_colours("pm", {"pms5003": sample}, {str(value): colour})
@@ -136,7 +129,6 @@ class DisplayTests(unittest.TestCase):
 
     def test_standalone_pressure(self):
         """The pressure screen shows hPa even when light is available."""
-        del self.display._render_baro
         self.assertEqual(self.labels("baro", {"enviro": EnviroData(pressure=1001, lux=42)}),
                          ["Pressure  /  hPa", "1001.0"])
 
@@ -153,6 +145,10 @@ class DisplayTests(unittest.TestCase):
     def labels(self, screen, data):
         """Render one screen and return the text in drawing order."""
         self.display.screens = [screen]
+        return self.frame_labels(data)
+
+    def frame_labels(self, data):
+        """Capture only the current frame without changing the rotation."""
         self.display.draw.text.reset_mock()
         self.display.update(data)
         return [call.args[1] for call in self.display.draw.text.call_args_list]
@@ -185,13 +181,12 @@ class DisplayTests(unittest.TestCase):
         self.assertTrue(lcd.rotation.command("screen", b"Pressure"))
         self.assertTrue(lcd.poll_refresh(0.2, SimpleNamespace(proximity=0)))
         self.assertEqual(lcd.current_screen, 2)
-        lcd.update({"scd41": SimpleNamespace(co2=801)})
-        labels = [call.args[1] for call in lcd.draw.text.call_args_list]
+        labels = self.frame_labels({"scd41": SimpleNamespace(co2=801)})
         self.assertEqual(labels, ["Pressure", "HOLD", "No data"])
         lcd.poll_refresh(12, SimpleNamespace(proximity=1800))
         self.assertTrue(lcd.poll_refresh(13, SimpleNamespace(proximity=0)))
-        lcd.update({"enviro": EnviroData(pressure=1000)})
-        lcd._render_baro.assert_called_once()
+        self.assertEqual(self.frame_labels({"enviro": EnviroData(pressure=1000)}),
+                         ["Pressure  /  hPa", "HOLD", "1000.0"])
         self.assertEqual(lcd.current_screen, 2)
         lcd.rotation.command("screen", b"Automatic")
         lcd.poll_refresh(14, None)
@@ -218,7 +213,6 @@ class DisplayTests(unittest.TestCase):
 
     def test_partial_pm_uses_three_columns(self):
         """A missing PM2.5 sample leaves both neighbours on screen."""
-        del self.display._render_pm
         labels = self.labels("pm", {"pms5003": PMS5003Data(0, None, 123)})
         self.assertEqual(labels[1:], ["PM1", "0", "PM2.5", "--", "PM10", "123"])
         positions = [call.args[0] for call in self.display.draw.text.call_args_list[2::2]]
@@ -226,7 +220,6 @@ class DisplayTests(unittest.TestCase):
 
     def test_independent_particle_colours(self):
         """Each column responds to its own reading."""
-        del self.display._render_pm
         self.check_colours("pm", {"pms5003": PMS5003Data(6, 22, 84)}, {
             "6": self.lcd.GREEN, "22": self.lcd.AMBER, "84": self.lcd.RED,
         })
@@ -236,7 +229,6 @@ class DisplayTests(unittest.TestCase):
 
     def test_arrows_stay_out_of_headers_and_summary(self):
         """A cached reading must not move the arrow or alter summary content."""
-        del self.display._render_co2
         data = {"scd41": SCD41Data(1600, 22, 44, 300), "enviro": EnviroData(lux=60, acquired_at=300)}
         for name in ("co2", "lux"):
             trend = self.display.trends.channels[name]
@@ -274,20 +266,14 @@ class DisplayTests(unittest.TestCase):
 
     def test_pm_age_advances_in_seconds(self):
         """Inspect the LCD text without comparing fonts or pixels."""
-        del self.display._render_pm  # Use the real renderer for this test.
-        self.display.fonts["large"] = Mock()
         sample = SimpleNamespace(pm1=0, pm25=0, pm10=0, acquired_at=1000)
         for age, expected in ((0, "Live"), (2.9, "Live"), (3, "3s"), (10, "10s"),
                               (179.9, "179s"), (180, "3:00"), (181, "3:01")):
             with self.subTest(age=age), patch("time.monotonic", return_value=1000 + age):
-                self.display.draw.text.reset_mock()
-                self.display.update({"pms5003": sample})
-                labels = [call.args[1] for call in self.display.draw.text.call_args_list]
-                self.assertIn(expected, labels)
+                self.assertIn(expected, self.frame_labels({"pms5003": sample}))
 
     def test_particle_age_uses_the_trend_timestamp(self):
         """Crossing the three-second boundary during drawing must not change the frame."""
-        del self.display._render_pm
         data = {"pms5003": PMS5003Data(pm25=7, acquired_at=1000)}
         with patch("time.monotonic", side_effect=[1002.99, 1003]) as clock:
             self.assertIn("Live", self.labels("pm", data))
@@ -377,18 +363,16 @@ class DisplayTests(unittest.TestCase):
     def test_held_screen_keeps_its_place_when_data_disappears(self):
         """Do not jump to the barometer if the held CO2 screen loses data."""
         self.display.hand_withdrawn(1800)
-        self.display.update({"enviro": SimpleNamespace(pressure=1001)})
+        self.assertEqual(self.frame_labels({"enviro": EnviroData(pressure=1001)}), ["No data"])
         self.assertEqual(self.display.current_screen, 0)
-        self.display._render_baro.assert_not_called()
-        self.display.update({"scd41": SimpleNamespace(co2=701)})
-        self.display._render_co2.assert_called_once()
+        self.assertEqual(self.frame_labels({"scd41": SimpleNamespace(co2=701)}),
+                         ["CO₂  /  ppm", "HOLD", "701", "GOOD"])
 
     def test_available_screen_is_shown(self):
         """A valid CO2 reading should keep the first screen selected."""
         data = {"scd41": SimpleNamespace(co2=701)}
-        self.display.update(data)
-        self.display._render_co2.assert_called_once_with(data)
-        self.display.draw.rectangle.assert_called_once()
+        self.assertEqual(self.frame_labels(data), ["CO₂  /  ppm", "701", "GOOD"])
+        self.display.draw.rectangle.assert_any_call((0, 0, self.lcd.WIDTH, self.lcd.HEIGHT), self.lcd.BLACK)
         self.display.disp.display.assert_called_once()
 
     def test_display_skips_two_unavailable_screens(self):
@@ -398,32 +382,25 @@ class DisplayTests(unittest.TestCase):
             "pms5003": PMS5003Data(),
             "enviro": SimpleNamespace(pressure=1001),
         }
-        self.display.update(data)
-        self.display._render_baro.assert_called_once_with(data)
-        self.display._render_pm.assert_not_called()
+        self.assertEqual(self.frame_labels(data), ["Pressure  /  hPa", "1001.0"])
 
     def test_recovered_screen_rejoins_rotation(self):
         """Skip missing CO2 once, then show it on the next rotation."""
         self.display.screens = ["co2", "baro"]
         data = {"enviro": SimpleNamespace(pressure=1001)}
-        self.display.update(data)
-        self.display._render_baro.assert_called_once_with(data)
+        self.assertEqual(self.frame_labels(data), ["Pressure  /  hPa", "1001.0"])
         self.display.next_screen()
         recovered = {**data, "scd41": SimpleNamespace(co2=701)}
-        self.display.update(recovered)
-        self.display._render_co2.assert_called_once_with(recovered)
+        self.assertEqual(self.frame_labels(recovered), ["CO₂  /  ppm", "701", "GOOD"])
 
     def test_no_available_screen(self):
         """Bound the search so a broken rotation cannot hang the suite."""
         self.display.screens = ["co2", "pm"]
         with patch.object(self.display, "_is_screen_available",
                           side_effect=[False, False, AssertionError("Repeated screen search")]):
-            self.display.update({})
+            self.assertEqual(self.frame_labels({}), ["No data"])
         self.display.draw.rectangle.assert_called_once()
-        self.assertEqual(self.display.draw.text.call_args.args[1], "No data")
         self.display.disp.display.assert_called_once()
-        self.display._render_co2.assert_not_called()
-        self.display._render_pm.assert_not_called()
 
     def test_empty_screen_list(self):
         """An empty list should leave the LCD alone."""
@@ -444,7 +421,6 @@ class DisplayTests(unittest.TestCase):
                          ["Climate", "Temp", "20.2 °C", "Humidity", "50.7 %", "Pressure", "1001.8 hPa"])
         self.assertEqual(self.labels("summary", data),
                          ["Summary", "20.2 °C", "50.7 %", "1001.8 hPa", "18.1 lx", "701 ppm", "2 μg/m³"])
-        del self.display._render_co2
         self.assertEqual(self.labels("co2", data), ["CO₂  /  ppm", "701", "GOOD"])
 
     def test_partial_readings_keep_valid_text(self):
@@ -457,10 +433,7 @@ class DisplayTests(unittest.TestCase):
         ]
         for screen, env, expected in cases:
             with self.subTest(screen=screen):
-                self.display.screens = [screen]
-                self.display.draw.text.reset_mock()
-                self.display.update({"enviro": env})
-                labels = [message.args[1] for message in self.display.draw.text.call_args_list]
+                labels = self.labels(screen, {"enviro": env})
                 self.assertTrue(any(expected in label for label in labels), labels)
                 self.assertNotRegex(" ".join(labels).lower(), "nan|inf|none")
 
