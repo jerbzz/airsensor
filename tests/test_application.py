@@ -33,8 +33,8 @@ class SensorCase:
     expected: float
 
 
-class ApplicationTests(SensorTestCase):
-    """Healthy readings should still reach the display and MQTT."""
+class ApplicationTestCase(SensorTestCase):
+    """Set up the application and step its main loop through simulated time."""
 
     def setUp(self):
         super().setUp()
@@ -48,6 +48,37 @@ class ApplicationTests(SensorTestCase):
         self.app.display.close = Mock()
         self.app.mqtt = start_reporting(make_mqtt(), self.client, sensors.EnviroData(lux=0))
         self.scd.return_value.measure.return_value = (701, 24, 48, 987)
+
+    def run_at(self, times):
+        """Step the real loop through selected times, allowing a read to stay pending."""
+        self.app.stopping.clear()
+        ticks = iter(times)
+        self.now = next(ticks)
+
+        def advance(_):
+            try:
+                self.now = next(ticks)
+            except StopIteration:
+                self.app.stopping.set()
+
+        def submit(read):
+            value = read()
+            if isinstance(value, Future):
+                return value
+            result = Future()
+            result.set_result(value)
+            return result
+
+        executor = Mock()
+        executor.submit.side_effect = submit
+        clock = SimpleNamespace(monotonic=lambda: self.now)
+        with (patch.object(application, "time", clock),
+              patch.object(self.app.stopping, "wait", advance)):
+            self.app._run_loop(executor)
+
+
+class StartupTests(ApplicationTestCase):
+    """Check configuration, logging and startup with or without MQTT."""
 
     def test_application_uses_the_same_package_modules_as_the_tests(self):
         self.assertIs(application.SensorManager, sensors.SensorManager)
@@ -70,24 +101,6 @@ class ApplicationTests(SensorTestCase):
             root.debug("hidden")
             root.info("ready")
         self.assertEqual(output.getvalue(), "root - INFO - ready\n")
-
-    def test_entry_point_registers_shutdown_handlers(self):
-        """Both service stop and Ctrl+C request a graceful stop."""
-        with (patch.object(application, "load_config", return_value=self.config) as load,
-              patch.object(application, "setup_logging") as logging_setup,
-              patch.object(application.signal, "signal") as register,
-              patch.object(application, "Airsensor", return_value=self.app),
-              patch.object(self.app, "initialise"),
-              patch.object(self.app, "run")):
-            application.main([])
-        load.assert_called_once_with(settings.DEFAULT_CONFIG_PATH)
-        logging_setup.assert_called_once_with(self.config["general"]["log_level"])
-        handlers = dict(call.args for call in register.call_args_list)
-        for signum in (application.signal.SIGINT, application.signal.SIGTERM):
-            self.app.stopping.clear()
-            with self.assertNoLogs(application.logger, "INFO"):
-                handlers[signum](signum, None)
-            self.assertTrue(self.app.stopping.is_set())
 
     def test_startup_announces_version_at_warning_level(self):
         """The service journal should get one version line even with INFO disabled."""
@@ -117,6 +130,69 @@ class ApplicationTests(SensorTestCase):
             bme280=app.config["bme280"], scd41=app.config["scd41"], pms5003=app.config["pms5003"], fast_inputs=True,
         )
         mqtt.assert_not_called()
+
+    def test_headless_mqtt_startup(self):
+        """Report only the selected add-on when the LCD is off."""
+        self.config["display"]["enabled"] = False
+        self.config["mqtt"]["enabled"] = True
+        self.config["scd41"]["enabled"] = True
+        app = application.Airsensor(self.config)
+        with (patch.object(application, "software_version", return_value="test"),
+              patch.object(application, "DisplayManager") as display,
+              patch.object(application, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
+            app.initialise()
+        display.assert_not_called()
+        self.assertIsNone(mqtt.call_args.kwargs["rotation"])
+        self.scd.assert_called_once()
+        self.pm.assert_not_called()
+        report = mqtt.call_args.args[1]
+        keys = {field.key for field in report.measurements}
+        self.assertIn("co2", keys)
+        self.assertNotIn("pm25", keys)
+        app.stop()
+
+    def test_mqtt_startup_errors_leave_sensing_and_display_running(self):
+        """Bad client settings or unavailable sockets must not stop local updates."""
+        self.config["mqtt"].update(enabled=True, discovery=False, base_topic="test/pi", username="test")
+        for method, error in (("username_pw_set", ValueError("private detail")),
+                              ("loop_start", OSError("private detail"))):
+            self.app = application.Airsensor(self.config)
+            with (self.subTest(method=method), patch.object(self.client, method, side_effect=error),
+                  patch.object(application, "software_version", return_value="test"),
+                  patch.object(application.DisplayManager, "_initialise"), redirect_stdout(StringIO()),
+                  self.assertLogs(application.logger, "WARNING") as logs):
+                self.app.initialise()
+                self.assertIsNone(self.app.mqtt)
+                self.assertIn("MQTT disabled", logs.output[0])
+                self.assertNotIn("private detail", logs.output[0])
+                self.app.display.update = Mock()
+                self.run_at(i / 10 for i in range(111))
+                self.assertGreater(self.app.display.update.call_count, 1)
+                self.assertEqual(self.app.display.update.call_args.args[0]["enviro"].lux, 18)
+                self.app.stop()
+
+    def test_missing_mqtt_identity_leaves_local_components_running(self):
+        """A missing board serial must not stop sensing or the display."""
+        self.app.config["mqtt"]["enabled"] = True
+        self.app.mqtt = None
+        self.client.reset_mock()
+        with (patch.object(mqtt_manager, "_hardware_identifier", return_value=None),
+              patch.object(application, "SensorManager") as sensors_manager,
+              patch.object(application, "DisplayManager") as display,
+              self.assertLogs(application.logger, level="WARNING") as logs,
+              redirect_stdout(StringIO())):
+            self.app.initialise()
+        self.assertIn("Set mqtt.base_topic or mqtt.device.identifier", logs.output[0])
+        self.assertIsNone(self.app.mqtt)
+        self.assertIs(self.app.sensors, sensors_manager.return_value)
+        self.assertIs(self.app.display, display.return_value)
+        self.client.connect_async.assert_not_called()
+        sensors_manager.return_value.close.assert_not_called()
+        display.return_value.close.assert_not_called()
+
+
+class ControlTests(ApplicationTestCase):
+    """Exercise display gestures, discovery and MQTT commands."""
 
     def test_rotation_controls_and_fast_inputs_share_one_condition(self):
         """Only an enabled display with multiple configured screens needs both."""
@@ -248,24 +324,6 @@ class ApplicationTests(SensorTestCase):
                                           check=True, timeout=5)
             self.assertTrue(app.stopping.is_set())
 
-    def test_shutdown_success_leaves_message_visible_before_cleanup(self):
-        self.app.display = Mock()
-        with patch.object(application.subprocess, "run"), patch.object(application.time, "sleep") as wait:
-            self.assertTrue(self.app._power_off())
-        self.app.display.show_shutdown.assert_called_once()
-        wait.assert_called_once_with(2)
-        self.assertTrue(self.app.stopping.is_set())
-
-    def test_denied_shutdown_keeps_running_without_retry(self):
-        self.app.display = Mock()
-        self.app.shutdown_request.set()
-        with (patch.object(application.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "systemctl")),
-              self.assertLogs(application.logger, level="ERROR")):
-            self.assertFalse(self.app._power_off())
-        self.assertFalse(self.app.shutdown_request.is_set())
-        self.assertFalse(self.app.stopping.is_set())
-        self.app.display.show_shutdown.assert_not_called()
-
     def test_local_rotation_continues_with_new_interval_while_disconnected(self):
         """A real display manager and MQTT manager share the same runtime settings."""
         self.config["mqtt"].update(enabled=True, base_topic="test/display", discovery=False)
@@ -288,46 +346,6 @@ class ApplicationTests(SensorTestCase):
         self.assertTrue(lcd.poll_refresh(4, None))
         self.assertEqual(lcd.current_screen, 1)
 
-    def test_headless_mqtt_startup(self):
-        """Report only the selected add-on when the LCD is off."""
-        self.config["display"]["enabled"] = False
-        self.config["mqtt"]["enabled"] = True
-        self.config["scd41"]["enabled"] = True
-        app = application.Airsensor(self.config)
-        with (patch.object(application, "software_version", return_value="test"),
-              patch.object(application, "DisplayManager") as display,
-              patch.object(application, "MQTTManager") as mqtt, redirect_stdout(StringIO())):
-            app.initialise()
-        display.assert_not_called()
-        self.assertIsNone(mqtt.call_args.kwargs["rotation"])
-        self.scd.assert_called_once()
-        self.pm.assert_not_called()
-        report = mqtt.call_args.args[1]
-        keys = {field.key for field in report.measurements}
-        self.assertIn("co2", keys)
-        self.assertNotIn("pm25", keys)
-        app.stop()
-
-    def test_mqtt_startup_errors_leave_sensing_and_display_running(self):
-        """Bad client settings or unavailable sockets must not stop local updates."""
-        self.config["mqtt"].update(enabled=True, discovery=False, base_topic="test/pi", username="test")
-        for method, error in (("username_pw_set", ValueError("private detail")),
-                              ("loop_start", OSError("private detail"))):
-            self.app = application.Airsensor(self.config)
-            with (self.subTest(method=method), patch.object(self.client, method, side_effect=error),
-                  patch.object(application, "software_version", return_value="test"),
-                  patch.object(application.DisplayManager, "_initialise"), redirect_stdout(StringIO()),
-                  self.assertLogs(application.logger, "WARNING") as logs):
-                self.app.initialise()
-                self.assertIsNone(self.app.mqtt)
-                self.assertIn("MQTT disabled", logs.output[0])
-                self.assertNotIn("private detail", logs.output[0])
-                self.app.display.update = Mock()
-                self.run_at(i / 10 for i in range(111))
-                self.assertGreater(self.app.display.update.call_count, 1)
-                self.assertEqual(self.app.display.update.call_args.args[0]["enviro"].lux, 18)
-                self.app.stop()
-
     def test_shutdown_subscription_failure_keeps_lcd_live_until_retry(self):
         """Recover setup on the next report without interrupting local sampling."""
         self.config["mqtt"].update(enabled=True, discovery=False, base_topic="test/pi")
@@ -349,51 +367,26 @@ class ApplicationTests(SensorTestCase):
         self.client.publish.assert_called_with("test/pi/availability", "online", retain=True)
         self.assertFalse(self.app.shutdown_request.is_set())
 
-    def test_missing_mqtt_identity_leaves_local_components_running(self):
-        """A missing board serial must not stop sensing or the display."""
-        self.app.config["mqtt"]["enabled"] = True
-        self.app.mqtt = None
-        self.client.reset_mock()
-        with (patch.object(mqtt_manager, "_hardware_identifier", return_value=None),
-              patch.object(application, "SensorManager") as sensors_manager,
-              patch.object(application, "DisplayManager") as display,
-              self.assertLogs(application.logger, level="WARNING") as logs,
-              redirect_stdout(StringIO())):
-            self.app.initialise()
-        self.assertIn("Set mqtt.base_topic or mqtt.device.identifier", logs.output[0])
-        self.assertIsNone(self.app.mqtt)
-        self.assertIs(self.app.sensors, sensors_manager.return_value)
-        self.assertIs(self.app.display, display.return_value)
-        self.client.connect_async.assert_not_called()
-        sensors_manager.return_value.close.assert_not_called()
-        display.return_value.close.assert_not_called()
+    def test_hold_past_deadline_then_advance_on_withdrawal(self):
+        """Keep refreshing the held page without advancing or sending extra messages."""
+        self.app.sensors = self.manager()
+        self.app.sensors.inputs = Mock()
+        self.app.sensors.read_inputs = lambda: sensors.EnviroData(
+            proximity=1800 if 2 <= self.now < 8 else 0, acquired_at=self.now)
+        self.app.display.rotation.command("interval", b"5")
+        self.app.mqtt = Mock()
+        turns = []
+        self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))
+        refreshes = []
+        self.app.display.update.side_effect = lambda data: refreshes.append(self.now)
+        self.run_at(i / 10 for i in range(141))
+        self.assertEqual(turns, [8.1, 13.1])
+        self.assertEqual(refreshes, [0.1, *range(1, 9), 8.1, 9.1, 10.1, 11.1, 12.1, 13.1])
+        self.app.mqtt.publish_data.assert_called_once()
 
-    def run_at(self, times):
-        """Step the real loop through selected times, allowing a read to stay pending."""
-        self.app.stopping.clear()
-        ticks = iter(times)
-        self.now = next(ticks)
 
-        def advance(_):
-            try:
-                self.now = next(ticks)
-            except StopIteration:
-                self.app.stopping.set()
-
-        def submit(read):
-            value = read()
-            if isinstance(value, Future):
-                return value
-            result = Future()
-            result.set_result(value)
-            return result
-
-        executor = Mock()
-        executor.submit.side_effect = submit
-        clock = SimpleNamespace(monotonic=lambda: self.now)
-        with (patch.object(application, "time", clock),
-              patch.object(self.app.stopping, "wait", advance)):
-            self.app._run_loop(executor)
+class OutputTests(ApplicationTestCase):
+    """Check how readings reach the display, logs and MQTT."""
 
     def cycle(self):
         """Capture display input and MQTT output for just one update."""
@@ -512,16 +505,6 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(data["enviro"].lux, 0)
         self.assertEqual(published["lux"], 0)
 
-    def test_first_report_waits_ten_seconds_from_start(self):
-        """The initial settling delay is independent of the configured cadence."""
-        self.app.sensors = self.manager()
-        self.app.update_interval = 4
-        self.app.mqtt = Mock()
-        reports = []
-        self.app.mqtt.publish_data.side_effect = lambda data: reports.append(self.now)
-        self.run_at([100, 101, 104, 109.9, 110, 111, 113.9, 114])
-        self.assertEqual(reports, [110, 114])
-
     def test_pm_sleep_outage_and_fresh_zero_across_outputs(self):
         """Keep cached zeros on the LCD, publishing each new frame or fault once."""
         self.app.sensors = self.manager(pm=True)
@@ -579,6 +562,20 @@ class ApplicationTests(SensorTestCase):
         self.assertEqual(report["pms5003/availability"], "offline")
         self.assertNotIn("pm25", report)
         self.assertEqual(report["pressure"], 1001)
+
+
+class SchedulingTests(ApplicationTestCase):
+    """Check sampling, report deadlines and worker responsiveness."""
+
+    def test_first_report_waits_ten_seconds_from_start(self):
+        """The initial settling delay is independent of the configured cadence."""
+        self.app.sensors = self.manager()
+        self.app.update_interval = 4
+        self.app.mqtt = Mock()
+        reports = []
+        self.app.mqtt.publish_data.side_effect = lambda data: reports.append(self.now)
+        self.run_at([100, 101, 104, 109.9, 110, 111, 113.9, 114])
+        self.assertEqual(reports, [110, 114])
 
     def test_first_pm_sample_survives_startup_and_is_not_repeated(self):
         """Preserve a fresh sample taken before the first reporting deadline."""
@@ -672,6 +669,62 @@ class ApplicationTests(SensorTestCase):
             "Environment read pending for 5.0s",
             "PMS5003 read pending for 10.0s",
         ])
+
+    def test_inputs_continue_while_environment_and_particles_block(self):
+        """Use the real worker pool to check repeated input reads during two stalls."""
+        self.config["pms5003"]["enabled"] = True
+        self.app.sensors = self.configured_manager(fast_inputs=True)
+        environment, particles, release = Event(), Event(), Event()
+        sampled_twice = Event()
+        samples = []
+
+        def block(started):
+            started.set()
+            release.wait()
+            return {}
+
+        def read_inputs():
+            if environment.is_set() and particles.is_set():
+                samples.append(True)
+                if len(samples) == 2:
+                    sampled_twice.set()
+            return sensors.EnviroData()
+
+        self.app.sensors.read_environment = lambda: block(environment)
+        self.app.sensors.read_particles = lambda: block(particles)
+        self.app.sensors.read_inputs = read_inputs
+        with ThreadPoolExecutor(max_workers=1) as runner:
+            running = runner.submit(self.app.run)
+            try:
+                self.assertTrue(sampled_twice.wait(timeout=3))
+            finally:
+                self.app.stopping.set()
+                release.set()
+            running.result()
+
+    def test_slow_pm_does_not_delay_light_rotation_or_reporting(self):
+        """A pending serial read leaves all other schedules independent."""
+        self.app.sensors = self.manager(scd=True, pm=True)
+        self.app.sensors.read_particles = Mock(return_value=Future())
+        self.app.display.rotation.command("interval", b"5")
+        self.light.get_lux.side_effect = lambda **kwargs: self.now
+        self.app.mqtt = Mock()
+        reports, frames, turns = [], [], []
+        self.app.mqtt.publish_data.side_effect = lambda data: reports.append(self.now)
+        self.app.display.update.side_effect = lambda data: frames.append((self.now, data["enviro"].lux))
+        self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))
+        self.run_at(range(32))
+        self.assertEqual(frames, [(t, t - 1) for t in range(1, 32)])
+        self.assertEqual(turns, [6, 11, 16, 21, 26, 31])
+        self.assertEqual(reports, [10, 30])
+        self.app.sensors.read_particles.assert_called_once()
+        self.assertEqual(self.bme.update_sensor.call_count, 32)
+        self.assertEqual(self.gas.get_voltage.call_count, 32 * 3)
+        self.assertEqual(self.scd.return_value.measure.call_count, 32)
+
+
+class FreshnessTests(ApplicationTestCase):
+    """Check expiry and recovery when sensor readings are delayed or missing."""
 
     def test_stalled_environment_expires_board_then_scd41_and_recovers(self):
         """A pending worker must not keep either cached sample alive."""
@@ -795,57 +848,45 @@ class ApplicationTests(SensorTestCase):
                           if entry.args[0].endswith("/pms5003/availability")],
                          ["online", "offline", "offline", "offline", "online"])
 
-    def test_inputs_continue_while_environment_and_particles_block(self):
-        """Use the real worker pool to check repeated input reads during two stalls."""
-        self.config["pms5003"]["enabled"] = True
-        self.app.sensors = self.configured_manager(fast_inputs=True)
-        environment, particles, release = Event(), Event(), Event()
-        sampled_twice = Event()
-        samples = []
 
-        def block(started):
-            started.set()
-            release.wait()
-            return {}
+class ShutdownTests(ApplicationTestCase):
+    """Check signal handling, power-off requests and cleanup after failures."""
 
-        def read_inputs():
-            if environment.is_set() and particles.is_set():
-                samples.append(True)
-                if len(samples) == 2:
-                    sampled_twice.set()
-            return sensors.EnviroData()
+    def test_entry_point_registers_shutdown_handlers(self):
+        """Both service stop and Ctrl+C request a graceful stop."""
+        with (patch.object(application, "load_config", return_value=self.config) as load,
+              patch.object(application, "setup_logging") as logging_setup,
+              patch.object(application.signal, "signal") as register,
+              patch.object(application, "Airsensor", return_value=self.app),
+              patch.object(self.app, "initialise"),
+              patch.object(self.app, "run")):
+            application.main([])
+        load.assert_called_once_with(settings.DEFAULT_CONFIG_PATH)
+        logging_setup.assert_called_once_with(self.config["general"]["log_level"])
+        handlers = dict(call.args for call in register.call_args_list)
+        for signum in (application.signal.SIGINT, application.signal.SIGTERM):
+            self.app.stopping.clear()
+            with self.assertNoLogs(application.logger, "INFO"):
+                handlers[signum](signum, None)
+            self.assertTrue(self.app.stopping.is_set())
 
-        self.app.sensors.read_environment = lambda: block(environment)
-        self.app.sensors.read_particles = lambda: block(particles)
-        self.app.sensors.read_inputs = read_inputs
-        with ThreadPoolExecutor(max_workers=1) as runner:
-            running = runner.submit(self.app.run)
-            try:
-                self.assertTrue(sampled_twice.wait(timeout=3))
-            finally:
-                self.app.stopping.set()
-                release.set()
-            running.result()
+    def test_shutdown_success_leaves_message_visible_before_cleanup(self):
+        self.app.display = Mock()
+        with patch.object(application.subprocess, "run"), patch.object(application.time, "sleep") as wait:
+            self.assertTrue(self.app._power_off())
+        self.app.display.show_shutdown.assert_called_once()
+        wait.assert_called_once_with(2)
+        self.assertTrue(self.app.stopping.is_set())
 
-    def test_slow_pm_does_not_delay_light_rotation_or_reporting(self):
-        """A pending serial read leaves all other schedules independent."""
-        self.app.sensors = self.manager(scd=True, pm=True)
-        self.app.sensors.read_particles = Mock(return_value=Future())
-        self.app.display.rotation.command("interval", b"5")
-        self.light.get_lux.side_effect = lambda **kwargs: self.now
-        self.app.mqtt = Mock()
-        reports, frames, turns = [], [], []
-        self.app.mqtt.publish_data.side_effect = lambda data: reports.append(self.now)
-        self.app.display.update.side_effect = lambda data: frames.append((self.now, data["enviro"].lux))
-        self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))
-        self.run_at(range(32))
-        self.assertEqual(frames, [(t, t - 1) for t in range(1, 32)])
-        self.assertEqual(turns, [6, 11, 16, 21, 26, 31])
-        self.assertEqual(reports, [10, 30])
-        self.app.sensors.read_particles.assert_called_once()
-        self.assertEqual(self.bme.update_sensor.call_count, 32)
-        self.assertEqual(self.gas.get_voltage.call_count, 32 * 3)
-        self.assertEqual(self.scd.return_value.measure.call_count, 32)
+    def test_denied_shutdown_keeps_running_without_retry(self):
+        self.app.display = Mock()
+        self.app.shutdown_request.set()
+        with (patch.object(application.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "systemctl")),
+              self.assertLogs(application.logger, level="ERROR")):
+            self.assertFalse(self.app._power_off())
+        self.assertFalse(self.app.shutdown_request.is_set())
+        self.assertFalse(self.app.stopping.is_set())
+        self.app.display.show_shutdown.assert_not_called()
 
     def test_signal_waits_for_active_read_before_closing_hardware(self):
         """Exercise real workers with the handler invoked during a blocked read."""
@@ -949,20 +990,3 @@ class ApplicationTests(SensorTestCase):
         self.assertIs(caught.exception, failure)
         self.app.sensors.close.assert_called_once_with()
         self.app.mqtt.close.assert_called_once_with()
-
-    def test_hold_past_deadline_then_advance_on_withdrawal(self):
-        """Keep refreshing the held page without advancing or sending extra messages."""
-        self.app.sensors = self.manager()
-        self.app.sensors.inputs = Mock()
-        self.app.sensors.read_inputs = lambda: sensors.EnviroData(
-            proximity=1800 if 2 <= self.now < 8 else 0, acquired_at=self.now)
-        self.app.display.rotation.command("interval", b"5")
-        self.app.mqtt = Mock()
-        turns = []
-        self.app.display.next_screen = Mock(side_effect=lambda: turns.append(self.now))
-        refreshes = []
-        self.app.display.update.side_effect = lambda data: refreshes.append(self.now)
-        self.run_at(i / 10 for i in range(141))
-        self.assertEqual(turns, [8.1, 13.1])
-        self.assertEqual(refreshes, [0.1, *range(1, 9), 8.1, 9.1, 10.1, 11.1, 12.1, 13.1])
-        self.app.mqtt.publish_data.assert_called_once()
