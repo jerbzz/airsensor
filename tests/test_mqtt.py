@@ -17,7 +17,7 @@ from tests.mqtt_support import BASE_TOPIC, connect_client, make_mqtt, mock_clien
 from tests.sensor_support import sensors
 
 
-class MQTTTests(unittest.TestCase):
+class MQTTTestCase(unittest.TestCase):
     """Exercise the real manager with only Paho's network client replaced."""
 
     def setUp(self):
@@ -35,6 +35,16 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(len(messages), 1)
         self.assertEqual(messages[0].args[0], topic)
         return json.loads(messages[0].args[1])
+
+    def publish(self, manager, **data):
+        """Return only the messages from this reading cycle, keyed by relative topic."""
+        self.client.publish.reset_mock()
+        manager.publish_data(data)
+        return published_messages(self.client)
+
+
+class DiscoveryTests(MQTTTestCase):
+    """Check device identity, topics and Home Assistant discovery updates."""
 
     def test_hardware_combinations(self):
         """Only configured hardware should contribute entities."""
@@ -154,22 +164,6 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(entities["pm25"]["unit_of_measurement"], "μg/m³")
         self.assertEqual(entities["oxi"]["unit_of_measurement"], "Ω")
 
-    def test_disabled_groups_stay_offline(self):
-        """Keep previously discovered optional entities offline after disabling their source."""
-        manager = make_mqtt(scd=False, pm=False)
-        self.connect()
-        topics = ("scd41/availability", "scd41/temperature/availability", "scd41/humidity/availability",
-                  "pms5003/availability")
-        for topic in topics:
-            self.client.publish.assert_any_call(f"{BASE_TOPIC}/{topic}", "offline", retain=True)
-        report = self.publish(manager, enviro=sensors.EnviroData(temperature=20),
-                              scd41=sensors.SCD41Data(700, 22, 50, 1000),
-                              pms5003=sensors.PMS5003Data(acquired_at=0, pm25=5))
-        self.assertEqual({topic: report[topic] for topic in topics}, dict.fromkeys(topics, "offline"))
-        self.assertEqual(report["temperature"], 20)
-        self.assertNotIn("co2", report)
-        self.assertNotIn("pm25", report)
-
     def test_default_base_topic(self):
         """An explicit device identifier can also supply the default topic."""
         make_mqtt(scd=False, pm=False, base_topic="")
@@ -196,6 +190,58 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(manager.base_topic, "airsensor_0123456789abcdef/readings")
         self.client.publish.assert_any_call(f"{manager.base_topic}/version", manager.version, qos=1, retain=True)
         self.assertFalse(any(message.args[0].endswith("/config") for message in self.client.publish.call_args_list))
+
+    def test_control_removal_preserves_retained_discovery_on_reconnect(self):
+        """Send a temporary removal followed by the same clean payload on each connection."""
+        make_mqtt(allow_shutdown=False)
+        self.connect()
+        self.connect()
+        configs = [c for c in self.client.publish.call_args_list if c.args[0].endswith("/config")]
+        self.assertEqual(len(configs), 4)
+        self.assertEqual(configs[:2], configs[2:])
+        removal, retained = configs[:2]
+        self.assertFalse(removal.kwargs.get("retain", False))
+        self.assertTrue(retained.kwargs["retain"])
+        payload = json.loads(removal.args[1])
+        self.assertEqual(payload["components"].pop("shutdown"), {"platform": "button"})
+        self.assertEqual(payload["components"].pop("display_screen"), {"platform": "select"})
+        self.assertEqual(payload["components"].pop("display_interval"), {"platform": "number"})
+        self.assertEqual(payload, json.loads(retained.args[1]))
+
+    def test_reconnect_repeats_discovery(self):
+        """A restarted broker needs a complete set of discovery messages."""
+        make_mqtt()
+        self.connect()
+        first = self.client.publish.call_args_list.copy()
+        self.assertEqual(len(first), 8)
+        self.assertEqual(first[:5], [call(f"{BASE_TOPIC}/availability", "offline", retain=True)] + [
+            call(f"{BASE_TOPIC}/{source}/availability", "offline", retain=True)
+            for source in ("scd41", "scd41/temperature", "scd41/humidity", "pms5003")
+        ])
+        self.assertIn(call(f"{BASE_TOPIC}/version", "v2-dev (abc1234)", qos=1, retain=True), first)
+        self.client.publish.reset_mock()
+        self.connect()
+        self.assertEqual(self.client.publish.call_args_list, first)
+
+    def test_manual_configuration_still_publishes(self):
+        """Disabling discovery must leave state publishing active."""
+        manager = make_mqtt(discovery=False, version="v2.0.0")
+        self.connect()
+        self.assertEqual(self.client.publish.call_args_list, [
+            call(f"{BASE_TOPIC}/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/scd41/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/scd41/temperature/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/scd41/humidity/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/pms5003/availability", "offline", retain=True),
+            call(f"{BASE_TOPIC}/version", "v2.0.0", qos=1, retain=True),
+        ])
+        manager.publish_data({"scd41": SimpleNamespace(co2=700, temperature=21.23, humidity=45)})
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/co2", 700)
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 21.23)
+
+
+class SessionTests(MQTTTestCase):
+    """Check connection, recovery, availability ordering and shutdown."""
 
     def test_connection_setup(self):
         """Start asynchronously with backoff and a retained Last Will."""
@@ -240,38 +286,6 @@ class MQTTTests(unittest.TestCase):
                 self.assertEqual(recovered["lux"], 8)
                 self.assertEqual(recovered["availability"], "online")
                 self.assertTrue(any(c.args[0] == topic for c in self.client.publish.call_args_list))
-
-    def test_control_removal_preserves_retained_discovery_on_reconnect(self):
-        """Send a temporary removal followed by the same clean payload on each connection."""
-        make_mqtt(allow_shutdown=False)
-        self.connect()
-        self.connect()
-        configs = [c for c in self.client.publish.call_args_list if c.args[0].endswith("/config")]
-        self.assertEqual(len(configs), 4)
-        self.assertEqual(configs[:2], configs[2:])
-        removal, retained = configs[:2]
-        self.assertFalse(removal.kwargs.get("retain", False))
-        self.assertTrue(retained.kwargs["retain"])
-        payload = json.loads(removal.args[1])
-        self.assertEqual(payload["components"].pop("shutdown"), {"platform": "button"})
-        self.assertEqual(payload["components"].pop("display_screen"), {"platform": "select"})
-        self.assertEqual(payload["components"].pop("display_interval"), {"platform": "number"})
-        self.assertEqual(payload, json.loads(retained.args[1]))
-
-    def test_reconnect_repeats_discovery(self):
-        """A restarted broker needs a complete set of discovery messages."""
-        make_mqtt()
-        self.connect()
-        first = self.client.publish.call_args_list.copy()
-        self.assertEqual(len(first), 8)
-        self.assertEqual(first[:5], [call(f"{BASE_TOPIC}/availability", "offline", retain=True)] + [
-            call(f"{BASE_TOPIC}/{source}/availability", "offline", retain=True)
-            for source in ("scd41", "scd41/temperature", "scd41/humidity", "pms5003")
-        ])
-        self.assertIn(call(f"{BASE_TOPIC}/version", "v2-dev (abc1234)", qos=1, retain=True), first)
-        self.client.publish.reset_mock()
-        self.connect()
-        self.assertEqual(self.client.publish.call_args_list, first)
 
     def test_reconnect_publishes_fresh_measurements_before_device_is_online(self):
         """Invalidate missing readings and hold waiting PM and unsettled SCD41 fields offline."""
@@ -360,25 +374,6 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(retried["lux"], 10)
         self.assertEqual(retried["availability"], "online")
 
-    def test_publish_order_uses_the_report_without_sensor_specific_rules(self):
-        """State, group readiness and device readiness are sent in that order for any measurement."""
-        measurement = Measurement("example", "Example", "lx", availability="example/availability")
-        report = SimpleNamespace(
-            measurements=(measurement,),
-            availability_topics=(measurement.availability,),
-            prepare=lambda _data: ({measurement: 12}, {measurement.availability: True}),
-        )
-        config = deepcopy(DEFAULTS["mqtt"])
-        config.update(base_topic=BASE_TOPIC, discovery=False)
-        manager = MQTTManager(config, report)
-        self.connect()
-        self.publish(manager)
-        self.assertEqual(self.client.publish.call_args_list, [
-            call(f"{BASE_TOPIC}/example", 12),
-            call(f"{BASE_TOPIC}/example/availability", "online", retain=True),
-            call(f"{BASE_TOPIC}/availability", "online", retain=True),
-        ])
-
     def test_rejected_connection_does_not_announce_online(self):
         """Log the broker's reason once per attempt and leave the device offline."""
         make_mqtt()
@@ -412,21 +407,73 @@ class MQTTTests(unittest.TestCase):
         make_mqtt().publish_data({})
         self.client.publish.assert_not_called()
 
-    def test_manual_configuration_still_publishes(self):
-        """Disabling discovery must leave state publishing active."""
-        manager = make_mqtt(discovery=False, version="v2.0.0")
+    def test_shutdown_waits_for_offline_acknowledgement(self):
+        """Give the broker time to acknowledge the final retained state."""
+        make_mqtt().close()
+        self.client.publish.assert_any_call(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
+        for source in ("scd41", "scd41/temperature", "scd41/humidity"):
+            self.client.publish.assert_any_call(f"{BASE_TOPIC}/{source}/availability", "offline", qos=1, retain=True)
+        self.client.publish.return_value.wait_for_publish.assert_called_once_with(timeout=2)
+        self.client.disconnect.assert_called_once()
+        self.client.loop_stop.assert_called_once()
+
+    def test_failed_group_shutdown_still_queues_device_offline(self):
+        """One failed group must not suppress the retained device status."""
+        manager = make_mqtt()
+        success = self.client.publish.return_value
+        self.client.publish.side_effect = [SimpleNamespace(rc=MQTT_ERR_NO_CONN)] + [success] * 4
+        with self.assertLogs("airsensor.mqtt_manager", "WARNING") as logs:
+            manager.close()
+        self.assertIn("scd41/availability", logs.output[0])
+        self.client.publish.assert_called_with(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
+        success.wait_for_publish.assert_called_once_with(timeout=2)
+
+    def test_shutdown_handles_lost_connection(self):
+        """Always release the network loop if the broker drops during shutdown."""
+        self.client.publish.return_value.wait_for_publish.side_effect = RuntimeError("disconnected")
+        with self.assertLogs("airsensor.mqtt_manager", level="WARNING"):
+            make_mqtt().close()
+        self.client.disconnect.assert_called_once()
+        self.client.loop_stop.assert_called_once()
+
+
+class MeasurementTests(MQTTTestCase):
+    """Check published values, precision and availability for each measurement."""
+
+    def test_disabled_groups_stay_offline(self):
+        """Keep previously discovered optional entities offline after disabling their source."""
+        manager = make_mqtt(scd=False, pm=False)
         self.connect()
+        topics = ("scd41/availability", "scd41/temperature/availability", "scd41/humidity/availability",
+                  "pms5003/availability")
+        for topic in topics:
+            self.client.publish.assert_any_call(f"{BASE_TOPIC}/{topic}", "offline", retain=True)
+        report = self.publish(manager, enviro=sensors.EnviroData(temperature=20),
+                              scd41=sensors.SCD41Data(700, 22, 50, 1000),
+                              pms5003=sensors.PMS5003Data(acquired_at=0, pm25=5))
+        self.assertEqual({topic: report[topic] for topic in topics}, dict.fromkeys(topics, "offline"))
+        self.assertEqual(report["temperature"], 20)
+        self.assertNotIn("co2", report)
+        self.assertNotIn("pm25", report)
+
+    def test_publish_order_uses_the_report_without_sensor_specific_rules(self):
+        """State, group readiness and device readiness are sent in that order for any measurement."""
+        measurement = Measurement("example", "Example", "lx", availability="example/availability")
+        report = SimpleNamespace(
+            measurements=(measurement,),
+            availability_topics=(measurement.availability,),
+            prepare=lambda _data: ({measurement: 12}, {measurement.availability: True}),
+        )
+        config = deepcopy(DEFAULTS["mqtt"])
+        config.update(base_topic=BASE_TOPIC, discovery=False)
+        manager = MQTTManager(config, report)
+        self.connect()
+        self.publish(manager)
         self.assertEqual(self.client.publish.call_args_list, [
-            call(f"{BASE_TOPIC}/availability", "offline", retain=True),
-            call(f"{BASE_TOPIC}/scd41/availability", "offline", retain=True),
-            call(f"{BASE_TOPIC}/scd41/temperature/availability", "offline", retain=True),
-            call(f"{BASE_TOPIC}/scd41/humidity/availability", "offline", retain=True),
-            call(f"{BASE_TOPIC}/pms5003/availability", "offline", retain=True),
-            call(f"{BASE_TOPIC}/version", "v2.0.0", qos=1, retain=True),
+            call(f"{BASE_TOPIC}/example", 12),
+            call(f"{BASE_TOPIC}/example/availability", "online", retain=True),
+            call(f"{BASE_TOPIC}/availability", "online", retain=True),
         ])
-        manager.publish_data({"scd41": SimpleNamespace(co2=700, temperature=21.23, humidity=45)})
-        self.client.publish.assert_any_call(f"{BASE_TOPIC}/co2", 700)
-        self.client.publish.assert_any_call(f"{BASE_TOPIC}/temperature", 21.23)
 
     def test_bme280_is_primary_without_scd41(self):
         """Use the onboard sensor when the CO2 breakout is absent."""
@@ -470,12 +517,6 @@ class MQTTTests(unittest.TestCase):
         manager.publish_data({"pms5003": sensors.PMS5003Data(acquired_at=0, pm1=0, pm25=0, pm10=0)})
         for key in ("pm1", "pm25", "pm10"):
             self.client.publish.assert_any_call(f"{BASE_TOPIC}/{key}", 0)
-
-    def publish(self, manager, **data):
-        """Return only the messages from this reading cycle, keyed by relative topic."""
-        self.client.publish.reset_mock()
-        manager.publish_data(data)
-        return published_messages(self.client)
 
     def test_offline_scd41_keeps_bme280_diagnostic(self):
         """Do not switch temperature sources during an outage."""
@@ -571,32 +612,3 @@ class MQTTTests(unittest.TestCase):
         self.assertEqual(invalid["scd41/availability"], "offline")
         self.assertNotIn("pm25", invalid)
         self.assertNotIn("temperature", invalid)
-
-    def test_shutdown_waits_for_offline_acknowledgement(self):
-        """Give the broker time to acknowledge the final retained state."""
-        make_mqtt().close()
-        self.client.publish.assert_any_call(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
-        for source in ("scd41", "scd41/temperature", "scd41/humidity"):
-            self.client.publish.assert_any_call(f"{BASE_TOPIC}/{source}/availability", "offline", qos=1, retain=True)
-        self.client.publish.return_value.wait_for_publish.assert_called_once_with(timeout=2)
-        self.client.disconnect.assert_called_once()
-        self.client.loop_stop.assert_called_once()
-
-    def test_failed_group_shutdown_still_queues_device_offline(self):
-        """One failed group must not suppress the retained device status."""
-        manager = make_mqtt()
-        success = self.client.publish.return_value
-        self.client.publish.side_effect = [SimpleNamespace(rc=MQTT_ERR_NO_CONN)] + [success] * 4
-        with self.assertLogs("airsensor.mqtt_manager", "WARNING") as logs:
-            manager.close()
-        self.assertIn("scd41/availability", logs.output[0])
-        self.client.publish.assert_called_with(f"{BASE_TOPIC}/availability", "offline", qos=1, retain=True)
-        success.wait_for_publish.assert_called_once_with(timeout=2)
-
-    def test_shutdown_handles_lost_connection(self):
-        """Always release the network loop if the broker drops during shutdown."""
-        self.client.publish.return_value.wait_for_publish.side_effect = RuntimeError("disconnected")
-        with self.assertLogs("airsensor.mqtt_manager", level="WARNING"):
-            make_mqtt().close()
-        self.client.disconnect.assert_called_once()
-        self.client.loop_stop.assert_called_once()

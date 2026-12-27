@@ -288,9 +288,12 @@ The broker, hardware and installer system commands were simulated.
   changed. All 235 test method syntax trees matched and all six application
   helpers kept their original bodies. All 235 tests passed with no skips.
   Pylint scored 9.53/10 with one fewer warning about class size.
-- [ ] Group MQTT tests by responsibility and prefer visible display behaviour
-  over private renderer calls where practical. Compare discovered tests
-  before and after regrouping and run each group independently.
+- [x] 7.5G.2 — Group the 38 MQTT tests by discovery, session and measurement.
+  All three classes passed independently (14, 13 and 11 tests). The 38 tests
+  and four helpers retained their original bodies. All 235 tests passed
+  without skips and matched the planned IDs. Pylint scored 9.54/10.
+- [ ] 7.5G.3 — Prefer visible display behaviour over private renderer calls.
+  Compare discovered tests before and after the changes.
 - [ ] Update the Windows fallback for the local dependencies in
   `build/check-deps` and `build/test-deps` and Git Bash. Run it from a fresh
   PowerShell session and confirm both shell installer tests execute.
