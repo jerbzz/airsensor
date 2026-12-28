@@ -25,9 +25,14 @@ carbon monoxide alarm.
 
 Already running Airsensor? [Record the current release path before updating](docs/maintenance.md#updates-and-rollback).
 
-**Upgrading with MQTT enabled?** v2.2.0 enables [Safe shutdown](#safe-shutdown)
-by default, even during SSH sessions. Before upgrading, restrict publishing
-to the shutdown topic or set `allow_shutdown: false` under `mqtt`.
+**Upgrading to v2.3.0?** In `display.screens`, `baro` now always shows
+Pressure. If that slot previously showed Light, replace `baro` with `light`
+to keep the same rotation. See the [screen settings](docs/display.md#screen-settings).
+
+**Upgrading from v2.1.0 or earlier with MQTT enabled?** Since v2.2.0,
+[Safe shutdown](#safe-shutdown) is enabled by default, even during SSH
+sessions. Before upgrading, restrict publishing to the shutdown topic or
+set `allow_shutdown: false` under `mqtt`.
 
 1. With the Pi powered off, fit the Enviro+ to the GPIO header. Connect any
    SCD41 via I²C and plug the PMS5003 into the Enviro+ socket if fitted.
@@ -36,7 +41,7 @@ to the shutdown topic or set `allow_shutdown: false` under `mqtt`.
 3. Boot the Pi, connect over SSH and run the following as your usual Pi user.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/refs/tags/v2.2.0/install.sh -o airsensor-install.sh &&
+curl -fsSL https://raw.githubusercontent.com/jerbzz/airsensor/refs/tags/v2.3.0/install.sh -o airsensor-install.sh &&
 bash airsensor-install.sh
 ```
 

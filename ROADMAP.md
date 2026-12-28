@@ -1,12 +1,23 @@
 # Airsensor roadmap
 
-**Tagged** [v2.1.0](https://github.com/jerbzz/airsensor/tree/v2.1.0) at
-`c1a51cb` on 23 December 2026. Verified the public installer, archive
-contents and version stamp. GitHub Actions passed unit tests and Pylint.
-The user confirmed publication and the return to v2.1.0 after the shutdown trial.
+**Preparing v2.3.0** — Display flexibility and improved reliability.
+The latest tag is [v2.2.0](https://github.com/jerbzz/airsensor/tree/v2.2.0)
+at `461477e`, which introduced Safe shutdown.
 See the [development history](docs/v2-history.md) for earlier milestones.
 
 ## Current work
+
+### v2.3.0 release
+
+- [x] Show the running version on Summary and complete Phase 7.5.
+  GitHub Actions passed unit tests and Pylint on `94ce65e`.
+- [x] Update the installer and document the change to `baro` for upgrades.
+- [x] Check the local archive preview against all 50 tracked files. The
+  v2.2.0 archive reported its tag and a simulated v2.3.0 stamp reported
+  `v2.3.0`. All 235 tests passed locally with no skips. Pylint scored 9.56/10.
+- [ ] Verify the release preparation commit in GitHub Actions.
+- [ ] Tag v2.3.0 and verify the public installer, archive and version stamp.
+- [ ] Publish the release and verify the upgrade on the Pi.
 
 ### Safe shutdown
 
