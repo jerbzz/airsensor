@@ -1,13 +1,12 @@
 # Airsensor roadmap
 
-**Preparing v2.3.0** — Display flexibility and improved reliability.
-The latest tag is [v2.2.0](https://github.com/jerbzz/airsensor/tree/v2.2.0)
-at `461477e`, which introduced Safe shutdown.
+**Released [v2.3.0](https://github.com/jerbzz/airsensor/releases/tag/v2.3.0)**
+at `4f32a52` — Display flexibility and improved reliability.
 See the [development history](docs/v2-history.md) for earlier milestones.
 
 ## Current work
 
-### v2.3.0 release
+### v2.3.0 release and upgrade verification
 
 - [x] Show the running version on Summary and complete Phase 7.5.
   GitHub Actions passed unit tests and Pylint on `94ce65e`.
@@ -15,9 +14,23 @@ See the [development history](docs/v2-history.md) for earlier milestones.
 - [x] Check the local archive preview against all 50 tracked files. The
   v2.2.0 archive reported its tag and a simulated v2.3.0 stamp reported
   `v2.3.0`. All 235 tests passed locally with no skips. Pylint scored 9.56/10.
-- [ ] Verify the release preparation commit in GitHub Actions.
-- [ ] Tag v2.3.0 and verify the public installer, archive and version stamp.
-- [ ] Publish the release and verify the upgrade on the Pi.
+- [x] GitHub Actions passed unit tests and Pylint on the release preparation
+  commit and again on the annotated `v2.3.0` tag.
+- [x] Verified the public installer and all 50 files in the GitHub archive.
+  The extracted application reported `v2.3.0` without a Git checkout.
+  All 235 tests passed from the archive with no skips.
+- [x] Published v2.3.0 and confirmed GitHub marked it as Latest.
+- [x] On 28 December 2026, upgraded the test Pi from v2.2.0 using the public
+  installer. No systemd override was active. The configuration matched its
+  backup byte for byte. No reboot was needed. The service ran with zero
+  automatic restarts.
+- [x] All six screens rotated in order. Summary showed `v2.3.0`. Readings
+  refreshed and brightness and rendering were normal. Proximity
+  HOLD paused rotation and withdrawing a hand advanced the screen.
+- [x] Home Assistant reported `v2.3.0` and all 16 entities were available.
+  After the service went offline, CO₂ and display controls returned in
+  15 seconds, particle readings in 55 seconds and primary temperature and
+  humidity in 3 minutes 15 seconds. Rotation was Automatic at 10 seconds.
 
 ### Safe shutdown
 
