@@ -296,9 +296,16 @@ The broker, hardware and installer system commands were simulated.
   a simulated LCD. All 40 display tests passed independently and all 235
   suite tests passed with the same IDs as 7.5G.2. Five simulated rendering
   and selection faults triggered the expected failures. Pylint scored 9.56/10.
-- [ ] Update the Windows fallback for the local dependencies in
-  `build/check-deps` and `build/test-deps` and Git Bash. Run it from a fresh
-  PowerShell session and confirm both shell installer tests execute.
+- [x] 7.5G.4 — Update the [Windows fallback](AGENTS.md#windows-powershell-fallback-for-codex)
+  for the local test dependencies, Git Bash and bundled Node.js. In a fresh
+  PowerShell session without a profile, all 235 tests passed with no skips,
+  including both Bash installer tests and the Node.js Polkit check.
+- [x] 7.5G.5 — Compare the final inventory at `866fe3e` with `7b19a0e`.
+  All 235 tests passed without skips, and all ten modules passed independently.
+  The 88 planned class moves accounted for every ID change. Only the 16
+  reviewed display tests changed their bodies. Both runs executed 211
+  subtests with matching counts per method. Pylint rose from 9.53 to 9.56/10.
+  Production code remained unchanged.
 
 ### Phase 8 — Optional noise monitoring
 

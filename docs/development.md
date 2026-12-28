@@ -9,6 +9,12 @@ versions in `requirements.txt`. The tests need no Pi or broker.
 python -m unittest discover -s tests -v
 ```
 
+Check the verbose output for skipped tests. Both installer download tests
+need Bash, and the release check also needs a non-root user. The Polkit
+rule test uses Node.js. On Windows, Git for Windows supplies Bash. If the
+local dependency folders are available, Codex can use the
+[PowerShell fallback](../AGENTS.md#windows-powershell-fallback-for-codex).
+
 ## Development checkout on the Pi
 
 For frequent Python changes, run the same service from a Git checkout.

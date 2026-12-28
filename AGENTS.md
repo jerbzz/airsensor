@@ -22,13 +22,14 @@ Run `python -m unittest discover -s tests -v` from the repository root. Add regr
 
 ### Windows PowerShell fallback for Codex
 
-If `python` resolves to an inaccessible WindowsApps alias or Paho MQTT is missing, try this from the repository root before requesting elevation. Run the whole block in one shell. The `selected-framework` file points to the current bundled runtime, so the path survives Codex updates. The sibling folder `phase22-test-deps` contains the local test dependencies, including Paho MQTT.
+If `python` resolves to an inaccessible WindowsApps alias or test dependencies are missing, try this from the repository root before requesting elevation. Run the whole block in one PowerShell session. It uses the current bundled runtime, Paho MQTT from `build/check-deps` and PyYAML from `build/test-deps`. These local folders are ignored by Git. For a fresh checkout, see the [development guide](docs/development.md#unit-tests).
 
 ```powershell
 $runtime = Get-Content -LiteralPath "$HOME\.cache\codex-runtimes\codex-primary-runtime\selected-framework" -ErrorAction Stop
 $python = Join-Path $runtime 'dependencies\python\python.exe'
-$env:PYTHONPATH = (Resolve-Path -LiteralPath '..\phase22-test-deps' -ErrorAction Stop).Path
+$env:PYTHONPATH = "$PWD\build\check-deps;$PWD\build\test-deps"
+$env:PATH = "$env:ProgramFiles\Git\bin;$runtime\dependencies\node\bin;$env:PATH"
 & $python -m unittest discover -s tests -v
 ```
 
-The `&` operator runs the executable whose path is stored in `$python`. The `PYTHONPATH` assignment applies only to this shell and its child processes.
+The `&` operator runs the executable stored in `$python`. The environment changes apply only to this shell and its child processes. Check the verbose output for skips. Both `DownloadTests` need Bash, and `test_power_off_permissions` needs Node.js.
